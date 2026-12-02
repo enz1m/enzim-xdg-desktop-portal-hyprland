@@ -5,8 +5,7 @@
 #include <string>
 #include <vector>
 
-// A screen-cast or remote-desktop permission the user granted once, redeemable
-// by the app that received its token.
+// A screen-sharing grant redeemable only by the app that received its token.
 struct SScreencastGrant {
     enum eKind : uint8_t {
         KIND_OUTPUT,
@@ -16,12 +15,10 @@ struct SScreencastGrant {
 
     // Names the grant in the store without revealing its token.
     std::string id;
-    // The secret that restore_data carries back.
     std::string token;
     std::string appID;
     eKind       kind = KIND_OUTPUT;
     std::string output;
-    // The monitor's make, model and serial as the compositor describes it.
     std::string outputIdentity;
     // Only session grants can match an output by its Wayland registry global.
     uint32_t    outputGlobal = 0;
@@ -29,15 +26,12 @@ struct SScreencastGrant {
     uint64_t    windowHandle = 0;
     std::string windowClass;
     bool        withCursor = false;
-    // Remote-desktop input devices allowed without asking again.
     uint32_t devices    = 0;
     bool     persistent = false;
     uint64_t issued     = 0;
 };
 
-// Session grants live in memory; persistent ones in a user-private file that
-// Settings may edit to revoke them. Every grant's token works once: the
-// backend issues a fresh one each time it starts a session from a grant.
+// Settings can revoke file-backed grants, and redemption rotates every grant token.
 class CGrantStore {
   public:
     // An empty path keeps every grant in memory.
@@ -45,19 +39,15 @@ class CGrantStore {
 
     static std::string defaultPath();
 
-    // Persists only grants that can be matched again exactly: outputs and
-    // regions with a known monitor identity, from a non-empty app id.
+    // Only outputs and regions with a known monitor identity and app ID can persist.
     static bool persistable(const SScreencastGrant& grant);
 
-    // Whether the output now using the grant's connector, if any, is the monitor it was granted for.
     static bool sameMonitor(const SScreencastGrant& grant, const std::string* currentIdentity);
 
-    // Records the grant under a new token and returns it, replacing a persistent
-    // grant for the same app and source. A persistent grant that cannot be saved
-    // becomes a session grant.
+    // Replaces a grant for the same app and source; failures to persist fall back to a session grant.
     SScreencastGrant issue(SScreencastGrant grant);
 
-    // Removes and returns the grant with this token when it belongs to appID.
+    // Consumes the token even if the app ID does not match.
     std::optional<SScreencastGrant> redeem(const std::string& token, const std::string& appID);
 
     std::vector<SScreencastGrant>   persisted() const;

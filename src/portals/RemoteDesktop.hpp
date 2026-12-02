@@ -18,10 +18,7 @@ struct eis_seat;
 struct eis_device;
 struct eis_event;
 
-// org.freedesktop.impl.portal.RemoteDesktop (version 2) over this backend's
-// ScreenCast sessions: the same session can share the screen (chosen in the
-// picker) and, only after the person allows it, take keyboard and pointer
-// input, through the Notify methods or one EIS connection per session.
+// RemoteDesktop v2 shares ScreenCast sessions and accepts input after consent.
 class CRemoteDesktopPortal {
   public:
     CRemoteDesktopPortal();
@@ -51,8 +48,7 @@ class CRemoteDesktopPortal {
         zwp_virtual_keyboard_v1* keyboard  = nullptr;
         xkb_state*               state     = nullptr;
         uint32_t                 modifiers[4] = {0, 0, 0, 0};
-        // Absolute pointer extent: the shared output's size, 0 when what is
-        // shared is not an output.
+        // Absolute pointer extent in output coordinates, or zero without a shared output.
         uint32_t                 width = 0, height = 0;
         // The session's EIS server; once connected, the Notify methods refuse.
         eis*                     eisContext  = nullptr;

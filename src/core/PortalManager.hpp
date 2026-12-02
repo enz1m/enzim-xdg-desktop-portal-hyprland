@@ -41,7 +41,6 @@ class CCHyprlandLockNotificationV1;
 struct SOutput {
     SOutput(SP<CCWlOutput>);
     std::string         name;
-    // The monitor's make, model and serial as the compositor describes it.
     std::string         identity;
     std::string         description;
     SP<CCWlOutput>      output               = nullptr;
@@ -71,7 +70,6 @@ class CPortalManager {
   public:
     CPortalManager();
 
-    // Runs the portal until it is terminated; returns the process exit status.
     int                                          init();
 
     void                                         onGlobal(uint32_t name, const char* interface, uint32_t version);
@@ -80,9 +78,7 @@ class CPortalManager {
     sdbus::IConnection*                          getConnection();
     // The unique bus name of the peer whose method call is being handled.
     std::string caller();
-    // The impl.portal interfaces serve only the xdg-desktop-portal frontend:
-    // throws AccessDenied unless the caller currently owns its bus name, and
-    // returns the caller's unique name otherwise.
+    // Returns the caller's unique bus name or throws AccessDenied if it does not own the frontend name.
     std::string                                  requireFrontend();
     SOutput*                                     getOutputFromName(const std::string& name);
     std::vector<std::unique_ptr<SOutput>> const& getAllOutputs();
@@ -115,7 +111,6 @@ class CPortalManager {
         SP<CCHyprlandLockNotifierV1>          lockNotifier;
         SP<CCHyprlandLockNotificationV1>      lockNotification;
         bool                                  locked = false;
-        // enzUI: RemoteDesktop input.
         zwlr_virtual_pointer_manager_v1*      enzuiVirtualPointer        = nullptr;
         uint32_t                              enzuiVirtualPointerVersion = 0;
         uint32_t                              assistantInputGlobal       = 0;

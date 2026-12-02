@@ -45,7 +45,6 @@ static bool isExecutable(const std::string& path) {
     return !path.empty() && access(path.c_str(), X_OK) == 0 && std::filesystem::is_regular_file(path);
 }
 
-// A configured picker wins, then the enzUI picker installed beside this portal, then the Qt one.
 static std::string pickerBinary(const std::string& configured) {
     if (!configured.empty())
         return configured;
@@ -83,8 +82,8 @@ SSelectionData promptForScreencopySelection(bool offerPersist, const std::string
     proc.addEnv("HYPRLAND_INSTANCE_SIGNATURE", HYPRLAND_INSTANCE_SIGNATURE ? HYPRLAND_INSTANCE_SIGNATURE : "0");
     proc.addEnv("XDPH_WINDOW_SHARING_LIST", buildWindowList());
     if (offerPersist)
-        proc.addEnv("XDPH_OFFER_PERSIST", "1"); // buildWindowList will sanitize any shell stuff in case the picker (qt) does something funky? It shouldn't.
-    // Only for display: the picker shows which app asks, and the frontend vouches for the id.
+        proc.addEnv("XDPH_OFFER_PERSIST", "1");
+    // Use the frontend's app ID only as a picker label.
     proc.addEnv("XDPH_APP_ID", appID);
 
     if (!proc.runSync())

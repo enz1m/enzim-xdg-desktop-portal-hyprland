@@ -87,8 +87,7 @@ else()
 endif()
 
 file(GLOB_RECURSE SRCFILES CONFIGURE_DEPENDS "src/*.cpp")
-# enzUI: plain wayland-scanner bindings for RemoteDesktop's virtual input,
-# generated into src/enzui-protocols before configuring.
+# Generate the RemoteDesktop protocol bindings before configuring.
 file(GLOB ENZUI_PROTOCOL_SOURCES CONFIGURE_DEPENDS "src/enzui-protocols/*.c")
 include_directories("src/enzui-protocols/")
 add_executable(xdg-desktop-portal-hyprland ${SRCFILES} ${ENZUI_PROTOCOL_SOURCES})

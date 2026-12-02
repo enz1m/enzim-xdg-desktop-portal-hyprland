@@ -312,8 +312,7 @@ int CPortalManager::init() {
     m_iPID = getpid();
 
     try {
-        // enzUI: a build that adds RemoteDesktop runs beside the system's
-        // own xdph under the name its portal file gives.
+        // RemoteDesktop uses a separate portal name so the system backend can run alongside it.
         const char* busName = getenv("XDPH_BUS_NAME");
         m_pConnection       = sdbus::createSessionBusConnection(sdbus::ServiceName{busName && *busName ? busName : "org.freedesktop.impl.portal.desktop.hyprland"});
     } catch (std::exception& e) {
@@ -405,8 +404,7 @@ CPortalManager::eConnect CPortalManager::connectWayland() {
         return eConnect::NO_COMPOSITOR;
     }
 
-    // enzUI: the compositor withholds capture while the session is locked and
-    // offers it only to connections made after the unlock.
+    // After unlock, only a new Wayland connection can bind capture protocols.
     if (m_sPortals.screencopy) {
         m_bCaptureRetried = false;
         if (m_sWaylandConnection.hyprlandToplevelMgr)
@@ -423,7 +421,6 @@ CPortalManager::eConnect CPortalManager::connectWayland() {
                           requestReconnect();
                   }});
     } else if (getenv("XDPH_BUS_NAME")) {
-        // enzUI: this instance exists only to share the screen.
         Debug::log(CRIT, "Screencopy unavailable (capture not admitted), exiting");
         disconnectWayland();
         return eConnect::NOT_ADMITTED;
@@ -431,7 +428,7 @@ CPortalManager::eConnect CPortalManager::connectWayland() {
         Debug::log(WARN, "Screencopy not started: compositor doesn't support zwlr_screencopy_v1 or pw refused a loop");
 
     if (const char* busName = getenv("XDPH_BUS_NAME"); m_sPortals.screencopy && busName && *busName)
-        m_sPortals.remoteDesktop = std::make_unique<CRemoteDesktopPortal>(); // enzUI: only under its own name
+        m_sPortals.remoteDesktop = std::make_unique<CRemoteDesktopPortal>();
 
     if (!inShellPath("grim"))
         Debug::log(WARN, "grim not found. Screenshots will not work.");
@@ -537,8 +534,7 @@ CPortalManager::eLoopEnd CPortalManager::runEventLoop() {
                 g_pPortalManager->terminate();
             }
 
-            // enzUI: the compositor revokes this portal's Wayland connection
-            // when the screen locks; D-Bus or PipeWire loss ends the portal.
+            // A lock revokes Wayland only. Losing D-Bus or PipeWire ends the portal.
             for (size_t i = 0; i < 3; ++i) {
                 if (m_sEventLoopInternals.pollFds[i].revents & (POLLHUP | POLLERR)) {
                     Debug::log(CRIT, "[core] Disconnected from pollfd id {}", i);
@@ -605,7 +601,7 @@ CPortalManager::eLoopEnd CPortalManager::runEventLoop() {
         // wait for being awakened
         std::unique_lock lk(m_sEventLoopInternals.loopMutex);
         if (m_sEventLoopInternals.shouldProcess == false) // avoid a lock if a thread managed to request something already since we .unlock()ed
-            m_sEventLoopInternals.loopSignal.wait_for(lk, std::chrono::seconds(5), [this] { return m_sEventLoopInternals.shouldProcess == true || stopping(); }); // wait for events
+            m_sEventLoopInternals.loopSignal.wait_for(lk, std::chrono::seconds(5), [this] { return m_sEventLoopInternals.shouldProcess == true || stopping(); });
 
         std::lock_guard<std::mutex> lg(m_sEventLoopInternals.loopRequestMutex);
 
@@ -660,7 +656,6 @@ CPortalManager::eLoopEnd CPortalManager::runEventLoop() {
         } while (ret > 0);
 
         if (const int error = wl_display_get_error(m_sWaylandConnection.display); error != 0 && !m_bTerminate) {
-            // enzUI: streams and devices on a lost connection are dead, so the portals are rebuilt.
             Debug::log(CRIT, "[core] Wayland connection lost ({})", strerror(error));
             requestReconnect();
         }

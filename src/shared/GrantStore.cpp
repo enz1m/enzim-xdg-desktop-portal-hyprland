@@ -158,14 +158,13 @@ namespace {
             return m_lock >= 0;
         }
 
-        // nullopt when the file exists but cannot be trusted or read.
         std::optional<std::vector<SScreencastGrant>> read() const {
             const int fd = open(m_path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
             if (fd < 0)
                 return errno == ENOENT ? std::optional{std::vector<SScreencastGrant>{}} : std::nullopt;
             struct stat st{};
             std::string text;
-            // Another user able to write it could plant grants.
+            // Owner-only access prevents other users from planting grants.
             if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 077) != 0 || st.st_size > (1 << 20)) {
                 close(fd);
                 return std::nullopt;
@@ -264,7 +263,7 @@ SScreencastGrant CGrantStore::issue(SScreencastGrant grant) {
         CLockedFile file{m_path};
         auto        grants = file.locked() ? file.read() : std::nullopt;
         if (grants) {
-            // One grant per app and source: a new choice replaces the earlier one and its token.
+            // Persist at most one grant per app and source.
             std::erase_if(*grants, [&](const auto& g) {
                 return g.id == grant.id ||
                     (g.appID == grant.appID && g.kind == grant.kind && g.output == grant.output && g.outputIdentity == grant.outputIdentity && g.x == grant.x && g.y == grant.y &&

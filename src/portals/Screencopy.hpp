@@ -72,11 +72,8 @@ class CScreencopyPortal {
         sdbus::ObjectPath                         requestHandle, sessionHandle;
         uint32_t                                  cursorMode  = HIDDEN;
         uint32_t                                  persistMode = 0;
-        // Redeemed from SelectDevices for a remote-desktop session.
         std::optional<SScreencastGrant>           pendingRestore;
-        // The grant this session was started from, if any.
         std::optional<SScreencastGrant>           restoredGrant;
-        // Remote-desktop devices to remember with a persistent grant.
         uint32_t                                  grantDevices = 0;
 
         std::unique_ptr<SDBusRequest>             request;
@@ -126,7 +123,6 @@ class CScreencopyPortal {
 
     std::unique_ptr<CPipewireConnection> m_pPipewire;
 
-    // enzUI: RemoteDesktop shares these sessions.
     SSession* getSession(sdbus::ObjectPath& path);
     // The session, when the method call being handled comes from its creator.
     SSession* callerSession(sdbus::ObjectPath& path);

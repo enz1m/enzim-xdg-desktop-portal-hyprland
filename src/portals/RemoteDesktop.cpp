@@ -92,8 +92,6 @@ CRemoteDesktopPortal::CRemoteDesktopPortal() {
                 auto* s = notifiable(session, DEVICE_KEYBOARD);
                 if (!s || !m_keymap)
                     return;
-                // The key that types this symbol on the first layout, plain
-                // or with Shift.
                 for (xkb_keycode_t code = xkb_keymap_min_keycode(m_keymap); code <= xkb_keymap_max_keycode(m_keymap) && code > 8; ++code) {
                     for (xkb_level_index_t level = 0; level < 2; ++level) {
                         const xkb_keysym_t* syms = nullptr;
@@ -134,8 +132,7 @@ CRemoteDesktopPortal::~CRemoteDesktopPortal() {
 }
 
 void CRemoteDesktopPortal::attachEventLoop() {
-    // One fd for every session's EIS server: the core's poll list is not
-    // changed while its poll thread runs.
+    // Multiplex EIS servers through one fd because the main poll set is fixed while running.
     if (m_epoll >= 0)
         g_pPortalManager->addFdToEventLoop(m_epoll, POLLIN, [this]() { eisReady(); });
 }
@@ -160,8 +157,7 @@ dbUasv CRemoteDesktopPortal::onCreateSession(sdbus::ObjectPath requestHandle, sd
     auto& screencopy = g_pPortalManager->m_sPortals.screencopy;
     if (!screencopy)
         return {1, {}};
-    // The ScreenCast session doubles as this one; SelectSources then picks
-    // what is shared exactly as for a plain screen cast.
+    // ScreenCast and RemoteDesktop share one session and source selection.
     auto result = screencopy->onCreateSession(requestHandle, sessionHandle, appID, opts);
     auto* shared = screencopy->getSession(sessionHandle);
     if (std::get<0>(result) != 0 || !shared || !shared->session)
@@ -189,7 +185,7 @@ dbUasv CRemoteDesktopPortal::onSelectDevices(sdbus::ObjectPath requestHandle, sd
     if (opts.contains("types"))
         types = opts["types"].get<uint32_t>();
     it->second.requested = types & available();
-    // The frontend accepts persistence for a remote-desktop session only here, not in SelectSources.
+    // The frontend reads RemoteDesktop persistence options from SelectDevices only.
     auto* shared = g_pPortalManager->m_sPortals.screencopy->getSession(sessionHandle);
     if (shared && opts.contains("persist_mode"))
         shared->persistMode = opts["persist_mode"].get<uint32_t>();
@@ -369,8 +365,7 @@ std::unordered_map<std::string, CRemoteDesktopPortal::SSession>::iterator CRemot
 }
 
 CRemoteDesktopPortal::SSession* CRemoteDesktopPortal::notifiable(const std::string& sessionHandle, uint32_t device) {
-    // A session's input comes either through Notify or through its EIS
-    // connection, never both.
+    // The session accepts either Notify calls or EIS input.
     const auto it = callerSession(sdbus::ObjectPath{sessionHandle});
     if (it == m_sessions.end() || it->second.eisContext || !it->second.assistantHandle.empty())
         return nullptr;
@@ -518,7 +513,6 @@ void CRemoteDesktopPortal::eisEvent(const std::string& sessionHandle, SSession& 
         default: break;
     }
 
-    // Input from a device this session offered.
     eis_device* device = eis_event_get_device(event);
     if (!device || (device != session.eisPointer && device != session.eisAbsolute && device != session.eisKeyboard))
         return;
