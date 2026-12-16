@@ -1,6 +1,7 @@
 #pragma once
 
 #include <sdbus-c++/sdbus-c++.h>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -61,8 +62,11 @@ class CRemoteDesktopPortal {
 
     dbUasv    onCreateSession(sdbus::ObjectPath requestHandle, sdbus::ObjectPath sessionHandle, std::string appID, std::unordered_map<std::string, sdbus::Variant> opts);
     dbUasv    onSelectDevices(sdbus::ObjectPath requestHandle, sdbus::ObjectPath sessionHandle, std::string appID, std::unordered_map<std::string, sdbus::Variant> opts);
-    dbUasv    onStart(sdbus::ObjectPath requestHandle, sdbus::ObjectPath sessionHandle, std::string appID, std::string parentWindow,
+    using StartResult = sdbus::Result<uint32_t, std::unordered_map<std::string, sdbus::Variant>>;
+    void      onStart(StartResult&& result, sdbus::ObjectPath requestHandle, sdbus::ObjectPath sessionHandle, std::string appID, std::string parentWindow,
                       std::unordered_map<std::string, sdbus::Variant> opts);
+    void      finishStart(const std::string& sessionHandle, bool sharing, std::unordered_map<std::string, sdbus::Variant> results,
+                          std::shared_ptr<StartResult> reply);
     sdbus::UnixFd onConnectToEIS(sdbus::ObjectPath sessionHandle, std::string appID, std::unordered_map<std::string, sdbus::Variant> opts);
 
     // The session, when the method call being handled comes from its creator.
@@ -70,7 +74,10 @@ class CRemoteDesktopPortal {
     SSession* active(const std::string& sessionHandle, uint32_t device);
     SSession* notifiable(const std::string& sessionHandle, uint32_t device);
     bool                                                verifyAssistantSession(const std::string& handle);
-    bool                                                askControl(const SSession& session, bool sharing, bool offerPersist, bool& persist);
+    // Asks the user without blocking the bus; `done` gets (granted, persist).
+    void askControl(const std::string& sessionHandle, const SSession& session, bool sharing, bool offerPersist,
+                    std::function<void(bool, bool)> done);
+    void closeConsent(const std::string& sessionHandle);
     void      ensureDevices(const std::string& sessionHandle, SSession& session);
     void                                                releaseDevices(SSession& session);
     void      forget(const std::string& sessionHandle);
@@ -99,6 +106,12 @@ class CRemoteDesktopPortal {
     int                                       m_keymapFd   = -1;
     uint32_t                                  m_keymapSize = 0;
     uint32_t                                  m_consentSerial = 0;
+    struct SConsent {
+        sdbus::ObjectPath             handle;
+        std::shared_ptr<sdbus::IProxy> proxy;
+    };
+    // Open consent prompts by session; a closed session closes its prompt.
+    std::unordered_map<std::string, SConsent> m_consents;
 
     const sdbus::InterfaceName INTERFACE_NAME = sdbus::InterfaceName{"org.freedesktop.impl.portal.RemoteDesktop"};
     const sdbus::ObjectPath    OBJECT_PATH    = sdbus::ObjectPath{"/org/freedesktop/portal/desktop"};

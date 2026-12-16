@@ -51,8 +51,8 @@ CRemoteDesktopPortal::CRemoteDesktopPortal() {
                 .implementedAs([this](sdbus::ObjectPath o1, sdbus::ObjectPath o2, std::string s1, Options m1) { return onCreateSession(o1, o2, s1, m1); }),
             sdbus::registerMethod("SelectDevices")
                 .implementedAs([this](sdbus::ObjectPath o1, sdbus::ObjectPath o2, std::string s1, Options m1) { return onSelectDevices(o1, o2, s1, m1); }),
-            sdbus::registerMethod("Start").implementedAs(
-                [this](sdbus::ObjectPath o1, sdbus::ObjectPath o2, std::string s1, std::string s2, Options m1) { return onStart(o1, o2, s1, s2, m1); }),
+            sdbus::registerMethod("Start").implementedAs([this](StartResult&& result, sdbus::ObjectPath o1, sdbus::ObjectPath o2, std::string s1, std::string s2,
+                                                                Options m1) { onStart(std::move(result), o1, o2, s1, s2, m1); }),
             sdbus::registerMethod("ConnectToEIS").implementedAs([this](sdbus::ObjectPath o1, std::string s1, Options m1) { return onConnectToEIS(o1, s1, m1); }),
             sdbus::registerMethod("NotifyPointerMotion").implementedAs([this](sdbus::ObjectPath session, Options, double dx, double dy) {
                 if (auto* s = notifiable(session, DEVICE_POINTER)) {
@@ -194,35 +194,26 @@ dbUasv CRemoteDesktopPortal::onSelectDevices(sdbus::ObjectPath requestHandle, sd
     return {0, {}};
 }
 
-dbUasv CRemoteDesktopPortal::onStart(sdbus::ObjectPath requestHandle, sdbus::ObjectPath sessionHandle, std::string appID, std::string parentWindow,
-                                     std::unordered_map<std::string, sdbus::Variant> opts) {
+void CRemoteDesktopPortal::onStart(StartResult&& result, sdbus::ObjectPath requestHandle, sdbus::ObjectPath sessionHandle, std::string appID,
+                                   std::string parentWindow, std::unordered_map<std::string, sdbus::Variant> opts) {
+    auto       reply      = std::make_shared<StartResult>(std::move(result));
+    const auto refuse     = [&reply]() { reply->returnResults(1, {}); };
     const auto it         = callerSession(sessionHandle);
     auto&      screencopy = g_pPortalManager->m_sPortals.screencopy;
-    if (it == m_sessions.end() || it->second.started || !screencopy)
-        return {1, {}};
+    if (it == m_sessions.end() || it->second.started || !screencopy || m_consents.contains(sessionHandle))
+        return refuse();
     auto& session = it->second;
     auto* shared  = screencopy->getSession(sessionHandle);
     const bool  sharing  = shared && shared->selection.type != TYPE_INVALID;
     if (!session.assistantHandle.empty() && (sharing || session.requested != (DEVICE_POINTER | DEVICE_KEYBOARD)))
-        return {1, {}};
-    const auto& restored = shared ? shared->restoredGrant : std::nullopt;
-    if (session.requested && restored && (restored->devices & session.requested) == session.requested) {
-        session.granted      = session.requested;
-        shared->grantDevices = restored->devices;
-    } else if (session.requested) {
-        // Control is remembered only together with a screen the user chose to keep after a restart.
-        const bool offerPersist = shared && shared->selection.persist && shared->persistMode == 2;
-        bool       persist      = false;
-        session.granted         = askControl(session, sharing, offerPersist, persist) ? session.requested : 0;
-        if (shared)
-            shared->grantDevices = persist ? session.granted : 0;
-    }
+        return refuse();
 
+    // The share picker needs the caller of this method, so it runs before consent.
     std::unordered_map<std::string, sdbus::Variant> results;
     if (sharing) {
         auto [response, cast] = screencopy->onStart(requestHandle, sessionHandle, appID, parentWindow, opts);
         if (response != 0)
-            return {response, {}};
+            return reply->returnResults(response, {});
         results = cast;
         if (shared->selection.type == TYPE_OUTPUT) {
             if (const auto* output = g_pPortalManager->getOutputFromName(shared->selection.output)) {
@@ -230,19 +221,52 @@ dbUasv CRemoteDesktopPortal::onStart(sdbus::ObjectPath requestHandle, sdbus::Obj
                 session.height = output->height;
             }
         }
-    } else if (!session.granted) {
-        return {1, {}};
-    } else if (session.granted & DEVICE_POINTER) {
-        // Without a screencast, an unbound virtual pointer maps to the desktop layout.
-        constexpr uint32_t DESKTOP_EXTENT = 10000;
-        session.width                     = DESKTOP_EXTENT;
-        session.height                    = DESKTOP_EXTENT;
+    }
+
+    const auto& restored = shared ? shared->restoredGrant : std::nullopt;
+    if (!session.requested || (restored && (restored->devices & session.requested) == session.requested)) {
+        if (session.requested) {
+            session.granted      = session.requested;
+            shared->grantDevices = restored->devices;
+        }
+        return finishStart(sessionHandle, sharing, std::move(results), reply);
+    }
+    // Control is remembered only together with a screen the user chose to keep after a restart.
+    const bool        offerPersist = shared && shared->selection.persist && shared->persistMode == 2;
+    const std::string handle       = sessionHandle;
+    askControl(handle, session, sharing, offerPersist, [this, handle, sharing, results, reply](bool granted, bool persist) mutable {
+        const auto it = m_sessions.find(handle);
+        if (it == m_sessions.end())
+            return reply->returnResults(1, {});
+        it->second.granted = granted ? it->second.requested : 0;
+        sdbus::ObjectPath path{handle};
+        if (auto* shared = g_pPortalManager->m_sPortals.screencopy->getSession(path))
+            shared->grantDevices = persist ? it->second.granted : 0;
+        finishStart(handle, sharing, std::move(results), reply);
+    });
+}
+
+void CRemoteDesktopPortal::finishStart(const std::string& sessionHandle, bool sharing, std::unordered_map<std::string, sdbus::Variant> results,
+                                       std::shared_ptr<StartResult> reply) {
+    const auto it = m_sessions.find(sessionHandle);
+    if (it == m_sessions.end())
+        return reply->returnResults(1, {});
+    auto& session = it->second;
+    if (!sharing) {
+        if (!session.granted)
+            return reply->returnResults(1, {});
+        if (session.granted & DEVICE_POINTER) {
+            // Without a screencast, an unbound virtual pointer maps to the desktop layout.
+            constexpr uint32_t DESKTOP_EXTENT = 10000;
+            session.width                     = DESKTOP_EXTENT;
+            session.height                    = DESKTOP_EXTENT;
+        }
     }
     session.started    = true;
     results["devices"] = sdbus::Variant{session.granted};
     results["clipboard_enabled"] = sdbus::Variant{false};
-    Debug::log(LOG, "[remotedesktop] started {} with devices {}", sessionHandle.c_str(), session.granted);
-    return {0, results};
+    Debug::log(LOG, "[remotedesktop] started {} with devices {}", sessionHandle, session.granted);
+    reply->returnResults(0, results);
 }
 
 sdbus::UnixFd CRemoteDesktopPortal::onConnectToEIS(sdbus::ObjectPath sessionHandle, std::string appID, std::unordered_map<std::string, sdbus::Variant> opts) {
@@ -305,13 +329,14 @@ bool CRemoteDesktopPortal::verifyAssistantSession(const std::string& handle) {
     return result >= 0 && verified;
 }
 
-bool CRemoteDesktopPortal::askControl(const SSession& session, bool sharing, bool offerPersist, bool& persist) {
-    persist = false;
+void CRemoteDesktopPortal::askControl(const std::string& sessionHandle, const SSession& session, bool sharing, bool offerPersist,
+                                      std::function<void(bool, bool)> done) {
     const bool  assistant = verifyAssistantSession(session.assistantHandle);
     const auto& appID     = session.appID;
     const auto  devices   = session.requested;
     try {
-        auto proxy = sdbus::createProxy(*g_pPortalManager->getConnection(), sdbus::ServiceName{CONSENT_SERVICE}, sdbus::ObjectPath{"/org/freedesktop/portal/desktop"});
+        std::shared_ptr<sdbus::IProxy> proxy =
+            sdbus::createProxy(*g_pPortalManager->getConnection(), sdbus::ServiceName{CONSENT_SERVICE}, sdbus::ObjectPath{"/org/freedesktop/portal/desktop"});
         const auto handle = sdbus::ObjectPath{std::format("/org/freedesktop/portal/desktop/request/enzui_remote/r{}", ++m_consentSerial)};
         const auto who    = appID.empty() ? std::string{"A remote desktop service"} : appID;
         const auto        what     = devices == (DEVICE_KEYBOARD | DEVICE_POINTER) ? "your keyboard and pointer" : devices == DEVICE_KEYBOARD ? "your keyboard" : "your pointer";
@@ -326,24 +351,44 @@ bool CRemoteDesktopPortal::askControl(const SSession& session, bool sharing, boo
         using Choice = sdbus::Struct<std::string, std::string, std::vector<sdbus::Struct<std::string, std::string>>, std::string>;
         if (offerPersist)
             options["choices"] = sdbus::Variant{std::vector<Choice>{Choice{"persist", "Allow after restart", {}, "false"}}};
-        uint32_t                                        response = 2;
-        std::unordered_map<std::string, sdbus::Variant> results;
-        proxy->callMethod("AccessDialog")
+        m_consents[sessionHandle] = SConsent{handle, proxy};
+        // The reply arrives through the event loop, so other sessions and calls keep working meanwhile.
+        (void)proxy->callMethodAsync("AccessDialog")
             .onInterface("org.freedesktop.impl.portal.Access")
             .withTimeout(std::chrono::minutes(5))
             .withArguments(handle, appID, std::string{}, title, subtitle, body, options)
-            .storeResultsTo(response, results);
-        if (response != 0)
-            return false;
-        if (offerPersist && results.contains("choices")) {
-            for (const auto& choice : results["choices"].get<std::vector<sdbus::Struct<std::string, std::string>>>())
-                persist = persist || (choice.get<0>() == "persist" && choice.get<1>() == "true");
-        }
-        return true;
+            .uponReplyInvoke([this, sessionHandle, handle, offerPersist, done, proxy](std::optional<sdbus::Error> error, uint32_t response,
+                                                                                  std::unordered_map<std::string, sdbus::Variant> results) {
+                const auto it = m_consents.find(sessionHandle);
+                if (it != m_consents.end() && it->second.handle == handle)
+                    m_consents.erase(it);
+                if (error)
+                    Debug::log(ERR, "[remotedesktop] consent unavailable: {}", error->getMessage());
+                bool persist = false;
+                if (!error && response == 0 && offerPersist && results.contains("choices")) {
+                    for (const auto& choice : results["choices"].get<std::vector<sdbus::Struct<std::string, std::string>>>())
+                        persist = persist || (choice.get<0>() == "persist" && choice.get<1>() == "true");
+                }
+                done(!error && response == 0, persist);
+            });
     } catch (std::exception& e) {
         Debug::log(ERR, "[remotedesktop] consent unavailable: {}", e.what());
-        return false;
+        m_consents.erase(sessionHandle);
+        done(false, false);
     }
+}
+
+void CRemoteDesktopPortal::closeConsent(const std::string& sessionHandle) {
+    const auto it = m_consents.find(sessionHandle);
+    if (it == m_consents.end())
+        return;
+    // Dismiss the prompt; its AccessDialog then answers as a refusal.
+    try {
+        auto request = sdbus::createProxy(*g_pPortalManager->getConnection(), sdbus::ServiceName{CONSENT_SERVICE}, it->second.handle);
+        std::shared_ptr<sdbus::IProxy> keep{std::move(request)};
+        (void)keep->callMethodAsync("Close").onInterface("org.freedesktop.impl.portal.Request").uponReplyInvoke([keep](std::optional<sdbus::Error>) {});
+    } catch (std::exception& e) { Debug::log(ERR, "[remotedesktop] could not close the consent prompt: {}", e.what()); }
+    m_consents.erase(it);
 }
 
 CRemoteDesktopPortal::SSession* CRemoteDesktopPortal::active(const std::string& sessionHandle, uint32_t device) {
@@ -670,6 +715,7 @@ void CRemoteDesktopPortal::releaseDevices(SSession& session) {
 }
 
 void CRemoteDesktopPortal::forget(const std::string& sessionHandle) {
+    closeConsent(sessionHandle);
     const auto it = m_sessions.find(sessionHandle);
     if (it == m_sessions.end())
         return;
