@@ -52,7 +52,7 @@ static std::string pickerBinary(const std::string& configured) {
     std::error_code ec;
     const auto      SELF = std::filesystem::read_symlink("/proc/self/exe", ec);
     if (!ec) {
-        const auto BESIDE = (SELF.parent_path() / "enzui-share-picker").string();
+        const auto BESIDE = (SELF.parent_path() / "enzimos-share-picker").string();
         if (isExecutable(BESIDE))
             return BESIDE;
     }
