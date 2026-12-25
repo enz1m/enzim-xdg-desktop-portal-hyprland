@@ -240,6 +240,13 @@ dbUasv CScreencopyPortal::onStart(sdbus::ObjectPath requestHandle, sdbus::Object
         throw sdbus::Error{sdbus::Error::Name{"org.freedesktop.portal.Error.NotFound"}, "No session found"};
     }
 
+    // PipeWire can start after the portal.
+    if (!m_pPipewire->good())
+        m_pPipewire = std::make_unique<CPipewireConnection>();
+
+    if (!m_pPipewire->good())
+        return {2, {}};
+
     if (!startSharing(PSESSION)) {
         m_pPipewire->destroyStream(PSESSION);
         return {2, {}};
