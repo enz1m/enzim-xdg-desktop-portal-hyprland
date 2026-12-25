@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="enzui_recorder_consent_v1">
+  <copyright>SPDX-License-Identifier: MIT</copyright>
+  <interface name="enzui_recorder_consent_v1" version="1">
+    <description summary="pass on the consent to record clicks and scrolls">
+      Only the screen sharing portal can bind this interface. It learns whether
+      a portal session belongs to the verified screen recorder, and tells the
+      compositor what that session shares. The portal never receives input here.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="get_session">
+      <arg name="id" type="new_id" interface="enzui_recorder_session_v1"/>
+      <arg name="session" type="string" summary="object path of the portal session"/>
+    </request>
+  </interface>
+  <interface name="enzui_recorder_session_v1" version="1">
+    <request name="destroy" type="destructor">
+      <description summary="end sending"/>
+    </request>
+    <request name="share">
+      <description summary="start sending, after the person agreed">
+        Takes effect once, and only for a session of the recorder.
+      </description>
+      <arg name="source" type="object" interface="ext_image_capture_source_v1"/>
+      <arg name="x" type="int" summary="shared part of the source in logical pixels"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int" summary="0 for the whole source"/>
+      <arg name="height" type="int"/>
+    </request>
+    <request name="hold">
+      <description summary="stop or continue while the stream is not in use"/>
+      <arg name="held" type="uint"/>
+    </request>
+    <event name="known">
+      <description summary="whether the session belongs to the recorder">
+        Sent once, right after the object was created.
+      </description>
+      <arg name="known" type="uint"/>
+    </event>
+  </interface>
+</protocol>

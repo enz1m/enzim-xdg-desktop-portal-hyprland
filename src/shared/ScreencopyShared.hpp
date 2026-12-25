@@ -37,6 +37,7 @@ struct SSelectionData {
     uint32_t                          x = 0, y = 0, w = 0, h = 0; // for TYPE_GEOMETRY
     bool                              allowToken = false;
     bool                              persist = false;
+    bool                              input      = false; // presses and scrolls, never remembered
 
     // for restoring
     std::string windowClass;
@@ -44,7 +45,7 @@ struct SSelectionData {
 
 struct wl_buffer;
 
-SSelectionData   promptForScreencopySelection(bool offerPersist, const std::string& appID);
+SSelectionData   promptForScreencopySelection(bool offerPersist, bool offerInput, const std::string& appID);
 uint32_t         drmFourccFromSHM(wl_shm_format format);
 spa_video_format pwFromDrmFourcc(uint32_t format);
 wl_shm_format    wlSHMFromDrmFourcc(uint32_t format);

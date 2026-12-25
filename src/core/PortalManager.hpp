@@ -39,6 +39,7 @@ class CCHyprlandLockNotifierV1;
 class CCExtImageCopyCaptureManagerV1;
 class CCExtOutputImageCaptureSourceManagerV1;
 class CCExtForeignToplevelImageCaptureSourceManagerV1;
+class CCEnzuiRecorderConsentV1;
 class CCHyprlandLockNotificationV1;
 
 struct SOutput {
@@ -117,6 +118,7 @@ class CPortalManager {
         SP<CCExtImageCopyCaptureManagerV1>                  imageCopy;
         SP<CCExtOutputImageCaptureSourceManagerV1>          outputSource;
         SP<CCExtForeignToplevelImageCaptureSourceManagerV1> toplevelSource;
+        SP<CCEnzuiRecorderConsentV1>                        recorderConsent;
         uint32_t                                            toplevelListGlobal         = 0;
         zwlr_virtual_pointer_manager_v1*      enzuiVirtualPointer        = nullptr;
         uint32_t                              enzuiVirtualPointerVersion = 0;

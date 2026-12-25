@@ -12,6 +12,29 @@ bool                      CPointerCapture::supported() {
     return WL.imageCopy && WL.outputSource && WL.enzuiSeat && WL.shm;
 }
 
+SP<CCEnzuiRecorderSessionV1> CPointerCapture::recorderSession(const std::string& handle) {
+    const auto& WL = g_pPortalManager->m_sWaylandConnection;
+    if (!WL.recorderConsent || !supported())
+        return nullptr;
+
+    bool known   = false;
+    auto session = makeShared<CCEnzuiRecorderSessionV1>(WL.recorderConsent->sendGetSession(handle.c_str()));
+    session->setKnown([&known](CCEnzuiRecorderSessionV1*, uint32_t answer) { known = answer == 1; });
+    const bool ANSWERED = wl_display_roundtrip(WL.display) >= 0;
+    session->setKnown([](CCEnzuiRecorderSessionV1*, uint32_t) {});
+    return ANSWERED && known ? session : nullptr;
+}
+
+void CPointerCapture::shareInput(SP<CCEnzuiRecorderSessionV1> recorder, int32_t x, int32_t y, int32_t w, int32_t h) {
+    m_input = {.recorder = recorder, .x = x, .y = y, .w = w, .h = h};
+    startInput();
+}
+
+void CPointerCapture::startInput() {
+    if (m_input.recorder && m_source)
+        m_input.recorder->sendShare(m_source->resource(), m_input.x, m_input.y, m_input.w, m_input.h);
+}
+
 CPointerCapture::CPointerCapture(SP<CCWlOutput> output, std::function<void()> onChange) : m_onChange(onChange) {
     follow(makeShared<CCExtImageCaptureSourceV1>(g_pPortalManager->m_sWaylandConnection.outputSource->sendCreateSource(output->resource())));
 }
@@ -46,6 +69,9 @@ void CPointerCapture::findWindow(uint64_t address) {
 
 void CPointerCapture::follow(SP<CCExtImageCaptureSourceV1> source) {
     const auto& WL = g_pPortalManager->m_sWaylandConnection;
+
+    m_source = source;
+    startInput();
 
     m_pointer = makeShared<CCWlPointer>((wl_proxy*)wl_seat_get_pointer(WL.enzuiSeat));
     m_cursor  = makeShared<CCExtImageCopyCaptureCursorSessionV1>(WL.imageCopy->sendCreatePointerCursorSession(source->resource(), m_pointer->resource()));

@@ -131,6 +131,9 @@ void CPortalManager::onGlobal(uint32_t name, const char* interface, uint32_t ver
             (wl_proxy*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1));
     else if (INTERFACE == ext_foreign_toplevel_list_v1_interface.name)
         m_sWaylandConnection.toplevelListGlobal = name;
+    else if (INTERFACE == enzui_recorder_consent_v1_interface.name)
+        m_sWaylandConnection.recorderConsent = makeShared<CCEnzuiRecorderConsentV1>(
+            (wl_proxy*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &enzui_recorder_consent_v1_interface, 1));
 
     if (INTERFACE == hyprland_lock_notifier_v1_interface.name) {
         m_sWaylandConnection.lockNotifier = makeShared<CCHyprlandLockNotifierV1>(
@@ -486,6 +489,7 @@ void CPortalManager::disconnectWayland() {
     m_sWaylandConnection.imageCopy.reset();
     m_sWaylandConnection.outputSource.reset();
     m_sWaylandConnection.toplevelSource.reset();
+    m_sWaylandConnection.recorderConsent.reset();
     m_sWaylandConnection.toplevelListGlobal = 0;
     m_sWaylandConnection.locked = false;
     m_sWaylandConnection.linuxDmabufFeedback.reset();

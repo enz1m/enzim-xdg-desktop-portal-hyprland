@@ -5,6 +5,7 @@
 #include "ext-foreign-toplevel-list-v1.hpp"
 #include "ext-image-capture-source-v1.hpp"
 #include "ext-image-copy-capture-v1.hpp"
+#include "enzui-recorder-consent-v1.hpp"
 #include "wlr-foreign-toplevel-management-unstable-v1.hpp"
 #include <cstdint>
 #include <functional>
@@ -20,6 +21,11 @@ class CPointerCapture {
     ~CPointerCapture();
 
     static bool supported();
+
+    // The verified screen recorder's session, which may also get presses and scrolls, or null.
+    static SP<CCEnzuiRecorderSessionV1> recorderSession(const std::string& handle);
+    // Lets the compositor send them to the recorder while this object lives. The portal never sees them.
+    void shareInput(SP<CCEnzuiRecorderSessionV1> recorder, int32_t x, int32_t y, int32_t w, int32_t h);
 
     struct SImage {
         uint32_t             w = 0, h = 0, stride = 0;
@@ -42,6 +48,13 @@ class CPointerCapture {
     void                                                     onImageFailed(uint32_t reason);
 
     std::function<void()>                                    m_onChange;
+    void                                                     startInput();
+
+    struct {
+        SP<CCEnzuiRecorderSessionV1> recorder;
+        int32_t                      x = 0, y = 0, w = 0, h = 0;
+    } m_input;
+    SP<CCExtImageCaptureSourceV1>                            m_source;
     SP<CCWlPointer>                                          m_pointer;
     SP<CCExtImageCopyCaptureCursorSessionV1>                 m_cursor;
     SP<CCExtImageCopyCaptureSessionV1>                       m_session;

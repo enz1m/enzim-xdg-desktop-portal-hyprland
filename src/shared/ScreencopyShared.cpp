@@ -60,7 +60,7 @@ static std::string pickerBinary(const std::string& configured) {
     return "hyprland-share-picker";
 }
 
-SSelectionData promptForScreencopySelection(bool offerPersist, const std::string& appID) {
+SSelectionData promptForScreencopySelection(bool offerPersist, bool offerInput, const std::string& appID) {
     SSelectionData      data;
 
     const char*         WAYLAND_DISPLAY             = getenv("WAYLAND_DISPLAY");
@@ -83,6 +83,8 @@ SSelectionData promptForScreencopySelection(bool offerPersist, const std::string
     proc.addEnv("XDPH_WINDOW_SHARING_LIST", buildWindowList());
     if (offerPersist)
         proc.addEnv("XDPH_OFFER_PERSIST", "1");
+    if (offerInput)
+        proc.addEnv("XDPH_OFFER_INPUT", "1");
     // Use the frontend's app ID only as a picker label.
     proc.addEnv("XDPH_APP_ID", appID);
 
@@ -116,6 +118,8 @@ SSelectionData promptForScreencopySelection(bool offerPersist, const std::string
             data.allowToken = true;
         else if (flag == 'p' && offerPersist)
             data.allowToken = data.persist = true;
+        else if (flag == 'i' && offerInput)
+            data.input = true;
         else
             Debug::log(LOG, "[screencopy] unknown flag from share-picker: {}", flag);
     }

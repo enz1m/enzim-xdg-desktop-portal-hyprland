@@ -120,6 +120,7 @@ dbUasv CScreencopyPortal::onCreateSession(sdbus::ObjectPath requestHandle, sdbus
             m_pPipewire->destroyStream(PSESSION.get());
             Debug::log(LOG, "[screencopy] Stream destroyed");
         }
+        PSESSION->recorder.reset();
         PSESSION->session.reset();
         Debug::log(LOG, "[screencopy] Session destroyed");
 
@@ -165,6 +166,7 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
     }
 
     PSESSION->restoredGrant.reset();
+    PSESSION->recorder.reset();
     SSelectionData SHAREDATA;
     if (restoreData && grantStillMatches(*restoreData)) {
         Debug::log(LOG, "[screencopy] restore data valid, not prompting");
@@ -190,7 +192,14 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
         Debug::log(LOG, "[screencopy] restore data invalid / missing, prompting");
 
         // Persisting needs an app id to tie the grant to and a frontend that keeps the token.
-        SHAREDATA = promptForScreencopySelection(PSESSION->persistMode == 2 && !PSESSION->appid.empty(), PSESSION->appid);
+        PSESSION->recorder = PSESSION->cursorMode == METADATA ? CPointerCapture::recorderSession(sessionHandle) : nullptr;
+        SHAREDATA          = promptForScreencopySelection(PSESSION->persistMode == 2 && !PSESSION->appid.empty(), !!PSESSION->recorder, PSESSION->appid);
+
+        // Declined: the pointer is drawn into the picture, as in any other recording.
+        if (PSESSION->recorder && !SHAREDATA.input) {
+            PSESSION->recorder.reset();
+            PSESSION->cursorMode = EMBEDDED;
+        }
     }
 
     Debug::log(LOG, "[screencopy] SHAREDATA returned selection {}", (int)SHAREDATA.type);
@@ -320,6 +329,11 @@ void CScreencopyPortal::followPointer(CScreencopyPortal::SSession* pSession) {
             g_pPortalManager->m_sHelpers.toplevelMapping ? g_pPortalManager->m_sHelpers.toplevelMapping->getWindowForToplevel(pSession->selection.windowHandle) : 0, ONCHANGE);
     else if (const auto* output = g_pPortalManager->getOutputFromName(pSession->selection.output))
         pSession->pointer = std::make_unique<CPointerCapture>(output->output, ONCHANGE);
+
+    const auto& SELECTION = pSession->selection;
+    const bool  PART      = SELECTION.type == TYPE_GEOMETRY;
+    if (pSession->pointer && pSession->recorder)
+        pSession->pointer->shareInput(pSession->recorder, PART ? SELECTION.x : 0, PART ? SELECTION.y : 0, PART ? SELECTION.w : 0, PART ? SELECTION.h : 0);
 }
 
 void CScreencopyPortal::startFrameCopy(CScreencopyPortal::SSession* pSession) {
@@ -790,6 +804,9 @@ static void pwStreamStateChange(void* data, pw_stream_state old, pw_stream_state
     Debug::log(TRACE, "[pw] pwStreamStateChange on {} from {} to {}, node id {} serial {}", (void*)PSTREAM, pw_stream_state_as_string(old), pw_stream_state_as_string(state),
                PSTREAM->pSession->sharingData.nodeID, PSTREAM->pSession->sharingData.pipewireSerial);
 
+    if (PSTREAM->pSession->recorder)
+        PSTREAM->pSession->recorder->sendHold(state != PW_STREAM_STATE_STREAMING);
+
     switch (state) {
         case PW_STREAM_STATE_STREAMING:
             PSTREAM->streamState = true;
@@ -1139,6 +1156,7 @@ void CPipewireConnection::destroyStream(CScreencopyPortal::SSession* pSession) {
         return;
     pSession->sharingData.active = false;
     pSession->pointer.reset();
+    pSession->recorder.reset();
 
     const auto PSTREAM = streamFromSession(pSession);
 
