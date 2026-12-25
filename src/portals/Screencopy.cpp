@@ -629,17 +629,30 @@ void CScreencopyPortal::queueNextShareFrame(CScreencopyPortal::SSession* pSessio
     if (PSTREAM && !PSTREAM->streamState)
         return;
 
-    // calculate frame delta and queue next frame
-    const auto FRAMETOOKMS           = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now() - pSession->sharingData.begunFrame).count() / 1000.0;
-    const auto MSTILNEXTREFRESH      = 1000.0 / (pSession->sharingData.framerate) - FRAMETOOKMS;
-    pSession->sharingData.begunFrame = std::chrono::system_clock::now();
+    auto&        data   = pSession->sharingData;
+    const double PERIOD = 1000.0 / std::max(data.framerate, 1u);
+    double       delay  = std::max(PERIOD, 6.0);
 
-    Debug::log(TRACE, "[screencopy] set fps {}, frame took {:.2f}ms, ms till next refresh {:.2f}, estimated actual fps: {:.2f}", pSession->sharingData.framerate, FRAMETOOKMS,
-               MSTILNEXTREFRESH, std::clamp(1000.0 / FRAMETOOKMS, 1.0, (double)pSession->sharingData.framerate));
+    if (data.status == FRAME_READY) {
+        // Pictures are due at a fixed rhythm counted from the screen's own times, so that neither
+        // the copy nor a late timer shifts the following ones.
+        const double SHOWN = data.tvTimestampNs / 1e6;
+        data.nextDueMs     = std::max(data.nextDueMs, SHOWN - PERIOD) + PERIOD;
 
-    g_pPortalManager->addTimer(
-        {std::clamp(MSTILNEXTREFRESH - 1.0 /* safezone */, 6.0, 1000.0), [pSession]() { g_pPortalManager->m_sPortals.screencopy->startFrameCopy(pSession); }});
+        float refresh = 60.F;
+        for (const auto& output : g_pPortalManager->getAllOutputs())
+            refresh = std::max(refresh, output->refreshRate);
+
+        timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        // Asking half a refresh early gets the refresh nearest to the due time.
+        delay = std::clamp(data.nextDueMs - 500.0 / refresh - SPA_TIMESPEC_TO_NSEC(&now) / 1e6, 0.0, PERIOD);
+        Debug::log(TRACE, "[screencopy] next frame at {} fps in {:.2f}ms", data.framerate, delay);
+    }
+
+    g_pPortalManager->addTimer({(float)delay, [pSession]() { g_pPortalManager->m_sPortals.screencopy->startFrameCopy(pSession); }});
 }
+
 bool CScreencopyPortal::hasToplevelCapabilities() {
     return !!m_sState.toplevel;
 }

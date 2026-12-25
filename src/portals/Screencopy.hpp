@@ -96,7 +96,7 @@ class CScreencopyPortal {
             uint64_t                              pipewireSerial      = 0;
             uint32_t                              framerate           = 60;
             wl_output_transform                   transform           = WL_OUTPUT_TRANSFORM_NORMAL;
-            std::chrono::system_clock::time_point begunFrame          = std::chrono::system_clock::now();
+            double                                nextDueMs           = 0; // on the clock of the frame times
             uint32_t                              copyRetries         = 0;
 
             struct {
