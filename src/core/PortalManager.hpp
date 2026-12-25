@@ -36,6 +36,9 @@ struct zwp_virtual_keyboard_manager_v1;
 class CCZxdgOutputManagerV1;
 class CCZxdgOutputV1;
 class CCHyprlandLockNotifierV1;
+class CCExtImageCopyCaptureManagerV1;
+class CCExtOutputImageCaptureSourceManagerV1;
+class CCExtForeignToplevelImageCaptureSourceManagerV1;
 class CCHyprlandLockNotificationV1;
 
 struct SOutput {
@@ -111,6 +114,10 @@ class CPortalManager {
         SP<CCHyprlandLockNotifierV1>          lockNotifier;
         SP<CCHyprlandLockNotificationV1>      lockNotification;
         bool                                  locked = false;
+        SP<CCExtImageCopyCaptureManagerV1>                  imageCopy;
+        SP<CCExtOutputImageCaptureSourceManagerV1>          outputSource;
+        SP<CCExtForeignToplevelImageCaptureSourceManagerV1> toplevelSource;
+        uint32_t                                            toplevelListGlobal         = 0;
         zwlr_virtual_pointer_manager_v1*      enzuiVirtualPointer        = nullptr;
         uint32_t                              enzuiVirtualPointerVersion = 0;
         uint32_t                              assistantInputGlobal       = 0;

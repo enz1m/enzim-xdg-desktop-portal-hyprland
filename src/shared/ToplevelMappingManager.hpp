@@ -12,6 +12,8 @@ class CToplevelMappingManager {
     CToplevelMappingManager(SP<CCHyprlandToplevelMappingManagerV1> mgr);
 
     uint64_t getWindowForToplevel(SP<CCZwlrForeignToplevelHandleV1> handle);
+    // Asks for the window behind an ext_foreign_toplevel_handle_v1.
+    SP<CCHyprlandToplevelWindowMappingHandleV1> requestWindow(wl_proxy* toplevel);
 
   private:
     SP<CCHyprlandToplevelMappingManagerV1>                          m_pManager = nullptr;

@@ -28,6 +28,10 @@ void CToplevelMappingManager::fetchWindowForToplevel(SP<CCZwlrForeignToplevelHan
     });
 }
 
+SP<CCHyprlandToplevelWindowMappingHandleV1> CToplevelMappingManager::requestWindow(wl_proxy* toplevel) {
+    return makeShared<CCHyprlandToplevelWindowMappingHandleV1>(m_pManager->sendGetWindowForToplevel(toplevel));
+}
+
 uint64_t CToplevelMappingManager::getWindowForToplevel(CSharedPointer<CCZwlrForeignToplevelHandleV1> handle) {
     auto iter = m_muAddresses.find(handle);
     if (iter != m_muAddresses.end())

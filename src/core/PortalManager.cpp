@@ -3,6 +3,8 @@
 #include "../helpers/Log.hpp"
 #include "../helpers/MiscFunctions.hpp"
 #include "hyprland-lock-notify-v1.hpp"
+#include "ext-image-capture-source-v1.hpp"
+#include "ext-image-copy-capture-v1.hpp"
 #include "xdg-output-unstable-v1.hpp"
 #include "../shared/Session.hpp"
 #include "../portals/RemoteDesktop.hpp"
@@ -115,8 +117,20 @@ void CPortalManager::onGlobal(uint32_t name, const char* interface, uint32_t ver
         m_sWaylandConnection.enzuiVirtualKeyboard =
             (zwp_virtual_keyboard_manager_v1*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &zwp_virtual_keyboard_manager_v1_interface, 1);
     } else if (INTERFACE == wl_seat_interface.name && !m_sWaylandConnection.enzuiSeat) {
-        m_sWaylandConnection.enzuiSeat = (wl_seat*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &wl_seat_interface, 1);
+        m_sWaylandConnection.enzuiSeat = (wl_seat*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &wl_seat_interface, std::min(version, 3u));
     }
+
+    if (INTERFACE == ext_image_copy_capture_manager_v1_interface.name)
+        m_sWaylandConnection.imageCopy = makeShared<CCExtImageCopyCaptureManagerV1>(
+            (wl_proxy*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &ext_image_copy_capture_manager_v1_interface, 1));
+    else if (INTERFACE == ext_output_image_capture_source_manager_v1_interface.name)
+        m_sWaylandConnection.outputSource = makeShared<CCExtOutputImageCaptureSourceManagerV1>(
+            (wl_proxy*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &ext_output_image_capture_source_manager_v1_interface, 1));
+    else if (INTERFACE == ext_foreign_toplevel_image_capture_source_manager_v1_interface.name)
+        m_sWaylandConnection.toplevelSource = makeShared<CCExtForeignToplevelImageCaptureSourceManagerV1>(
+            (wl_proxy*)wl_registry_bind((wl_registry*)m_sWaylandConnection.registry->resource(), name, &ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1));
+    else if (INTERFACE == ext_foreign_toplevel_list_v1_interface.name)
+        m_sWaylandConnection.toplevelListGlobal = name;
 
     if (INTERFACE == hyprland_lock_notifier_v1_interface.name) {
         m_sWaylandConnection.lockNotifier = makeShared<CCHyprlandLockNotifierV1>(
@@ -469,6 +483,10 @@ void CPortalManager::disconnectWayland() {
     m_vOutputs.clear();
     m_sWaylandConnection.lockNotification.reset();
     m_sWaylandConnection.lockNotifier.reset();
+    m_sWaylandConnection.imageCopy.reset();
+    m_sWaylandConnection.outputSource.reset();
+    m_sWaylandConnection.toplevelSource.reset();
+    m_sWaylandConnection.toplevelListGlobal = 0;
     m_sWaylandConnection.locked = false;
     m_sWaylandConnection.linuxDmabufFeedback.reset();
     m_sWaylandConnection.linuxDmabuf.reset();

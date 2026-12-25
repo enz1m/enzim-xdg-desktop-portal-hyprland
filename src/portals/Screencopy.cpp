@@ -292,6 +292,7 @@ bool CScreencopyPortal::startSharing(CScreencopyPortal::SSession* pSession) {
     }
 
     m_pPipewire->createStream(pSession);
+    followPointer(pSession);
 
     while (pSession->sharingData.nodeID == SPA_ID_INVALID) {
         int ret = pw_loop_iterate(g_pPortalManager->m_sPipewire.loop, 0);
@@ -307,6 +308,18 @@ bool CScreencopyPortal::startSharing(CScreencopyPortal::SSession* pSession) {
 
     Debug::log(TRACE, "[sc] queued frame in {}ms", 1000.0 / pSession->sharingData.framerate);
     return true;
+}
+
+void CScreencopyPortal::followPointer(CScreencopyPortal::SSession* pSession) {
+    if (pSession->cursorMode != METADATA || !CPointerCapture::supported())
+        return;
+
+    const auto ONCHANGE = [this, pSession] { m_pPipewire->enqueuePointer(pSession); };
+    if (pSession->selection.type == TYPE_WINDOW)
+        pSession->pointer = std::make_unique<CPointerCapture>(
+            g_pPortalManager->m_sHelpers.toplevelMapping ? g_pPortalManager->m_sHelpers.toplevelMapping->getWindowForToplevel(pSession->selection.windowHandle) : 0, ONCHANGE);
+    else if (const auto* output = g_pPortalManager->getOutputFromName(pSession->selection.output))
+        pSession->pointer = std::make_unique<CPointerCapture>(output->output, ONCHANGE);
 }
 
 void CScreencopyPortal::startFrameCopy(CScreencopyPortal::SSession* pSession) {
@@ -681,7 +694,7 @@ CScreencopyPortal::CScreencopyPortal(SP<CCZwlrScreencopyManagerV1> mgr) {
                     sdbus::registerMethod("Start").implementedAs([this](sdbus::ObjectPath o1, sdbus::ObjectPath o2, std::string s1, std::string s2,
                                                                         std::unordered_map<std::string, sdbus::Variant> m1) { return onStart(o1, o2, s1, s2, m1); }),
                     sdbus::registerProperty("AvailableSourceTypes").withGetter([]() { return uint32_t{VIRTUAL | MONITOR | WINDOW}; }),
-                    sdbus::registerProperty("AvailableCursorModes").withGetter([]() { return uint32_t{HIDDEN | EMBEDDED}; }),
+                    sdbus::registerProperty("AvailableCursorModes").withGetter([]() { return uint32_t{HIDDEN | EMBEDDED} | (CPointerCapture::supported() ? METADATA : 0); }),
                     sdbus::registerProperty("version").withGetter([]() { return uint32_t{6}; }))
         .forInterface(INTERFACE_NAME);
 
@@ -800,6 +813,10 @@ static void pwStreamStateChange(void* data, pw_stream_state old, pw_stream_state
     }
 }
 
+static constexpr int pointerMetaSize(int side) {
+    return sizeof(spa_meta_cursor) + sizeof(spa_meta_bitmap) + side * side * 4;
+}
+
 static void pwStreamParamChanged(void* data, uint32_t id, const spa_pod* param) {
     const auto PSTREAM = (CPipewireConnection::SPWStream*)data;
 
@@ -811,7 +828,7 @@ static void pwStreamParamChanged(void* data, uint32_t id, const spa_pod* param) 
     }
 
     spa_pod_dynamic_builder dynBuilder[3];
-    const spa_pod*          params[4];
+    const spa_pod*          params[5];
     uint8_t                 params_buffer[3][1024];
 
     spa_pod_dynamic_builder_init(&dynBuilder[0], params_buffer[0], sizeof(params_buffer[0]), 2048);
@@ -955,10 +972,23 @@ static void pwStreamParamChanged(void* data, uint32_t id, const spa_pod* param) 
         &dynBuilder[2].b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoDamage), SPA_PARAM_META_size,
         SPA_POD_CHOICE_RANGE_Int(sizeof(struct spa_meta_region) * 4, sizeof(struct spa_meta_region) * 1, sizeof(struct spa_meta_region) * 4));
 
-    pw_stream_update_params(PSTREAM->stream, params, 4);
+    params[4] = (const spa_pod*)spa_pod_builder_add_object(&dynBuilder[2].b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Cursor),
+                                                           SPA_PARAM_META_size, SPA_POD_CHOICE_RANGE_Int(pointerMetaSize(256), pointerMetaSize(1), pointerMetaSize(1024)));
+
+    pw_stream_update_params(PSTREAM->stream, params, PSTREAM->pSession->pointer ? 5 : 4);
     spa_pod_dynamic_builder_clean(&dynBuilder[0]);
     spa_pod_dynamic_builder_clean(&dynBuilder[1]);
     spa_pod_dynamic_builder_clean(&dynBuilder[2]);
+}
+
+// clients have implemented to check chunk->size if the buffer is valid instead
+// of using the flags. Until they are patched we should use some arbitrary value.
+static uint32_t chunkSize(const SBuffer& buffer, uint32_t plane) {
+    if (plane >= (uint32_t)buffer.planeCount)
+        return 0;
+    if (buffer.isDMABUF && buffer.size[plane] == 0)
+        return 9; // This was choosen by a fair d20.
+    return buffer.size[plane];
 }
 
 static void pwStreamAddBuffer(void* data, pw_buffer* buffer) {
@@ -1008,17 +1038,12 @@ static void pwStreamAddBuffer(void* data, pw_buffer* buffer) {
         spaData[plane].type          = type;
         spaData[plane].maxsize       = PBUFFER->size[plane];
         spaData[plane].mapoffset     = 0;
-        spaData[plane].chunk->size   = PBUFFER->size[plane];
+        spaData[plane].chunk->size   = chunkSize(*PBUFFER, plane);
         spaData[plane].chunk->stride = PBUFFER->stride[plane];
         spaData[plane].chunk->offset = PBUFFER->offset[plane];
         spaData[plane].flags         = flags;
         spaData[plane].fd            = PBUFFER->fd[plane];
         spaData[plane].data          = NULL;
-        // clients have implemented to check chunk->size if the buffer is valid instead
-        // of using the flags. Until they are patched we should use some arbitrary value.
-        if (PBUFFER->isDMABUF && spaData[plane].chunk->size == 0) {
-            spaData[plane].chunk->size = 9; // This was choosen by a fair d20.
-        }
     }
 
     for (uint32_t plane = PLANES; plane < buffer->buffer->n_datas; plane++) {
@@ -1113,6 +1138,7 @@ void CPipewireConnection::destroyStream(CScreencopyPortal::SSession* pSession) {
     if (pSession->sharingData.active == false)
         return;
     pSession->sharingData.active = false;
+    pSession->pointer.reset();
 
     const auto PSTREAM = streamFromSession(pSession);
 
@@ -1300,12 +1326,15 @@ void CPipewireConnection::enqueue(CScreencopyPortal::SSession* pSession) {
         }
     }
 
+    fillPointer(PSTREAM, spaBuf);
+
     spa_data* datas = spaBuf->datas;
 
     Debug::log(TRACE, "[pw]  | size {}x{}", PSTREAM->pSession->sharingData.frameInfoDMA.w, PSTREAM->pSession->sharingData.frameInfoDMA.h);
 
     for (uint32_t plane = 0; plane < spaBuf->n_datas; plane++) {
         datas[plane].chunk->flags = CORRUPT ? SPA_CHUNK_FLAG_CORRUPTED : SPA_CHUNK_FLAG_NONE;
+        datas[plane].chunk->size  = chunkSize(*PSTREAM->currentPWBuffer, plane);
 
         Debug::log(TRACE, "[pw]  | plane {}", plane);
         Debug::log(TRACE, "[pw]     | fd {}", datas[plane].fd);
@@ -1321,6 +1350,80 @@ void CPipewireConnection::enqueue(CScreencopyPortal::SSession* pSession) {
     pw_stream_queue_buffer(PSTREAM->stream, PSTREAM->currentPWBuffer->pwBuffer);
 
     PSTREAM->currentPWBuffer = nullptr;
+}
+
+void CPipewireConnection::fillPointer(SPWStream* pStream, spa_buffer* buffer) {
+    const auto* META     = spa_buffer_find_meta(buffer, SPA_META_Cursor);
+    const auto  PSESSION = pStream->pSession;
+    if (!META || !PSESSION->pointer)
+        return;
+
+    const auto& POINTER = *PSESSION->pointer;
+    auto*       cursor  = (spa_meta_cursor*)META->data;
+    *cursor             = {};
+
+    const auto& SELECTION = PSESSION->selection;
+    const auto& FRAME     = PSESSION->sharingData.frameInfoDMA;
+    int32_t     x = POINTER.m_x, y = POINTER.m_y;
+    if (SELECTION.type == TYPE_GEOMETRY && SELECTION.w > 0 && SELECTION.h > 0) {
+        x -= (int64_t)SELECTION.x * FRAME.w / SELECTION.w;
+        y -= (int64_t)SELECTION.y * FRAME.h / SELECTION.h;
+    }
+
+    const auto&   IMAGE = POINTER.m_image;
+    const int32_t LEFT = x - POINTER.m_hotspotX, TOP = y - POINTER.m_hotspotY;
+    // id 0 means that no pointer is over the source
+    if (!POINTER.m_visible || LEFT >= (int32_t)FRAME.w || TOP >= (int32_t)FRAME.h || LEFT + (int32_t)IMAGE.w < 0 || TOP + (int32_t)IMAGE.h < 0)
+        return;
+
+    cursor->id       = 1;
+    cursor->position = SPA_POINT(x, y);
+    cursor->hotspot  = SPA_POINT(POINTER.m_hotspotX, POINTER.m_hotspotY);
+
+    if (IMAGE.pixels.empty() || META->size < sizeof(*cursor) + sizeof(spa_meta_bitmap) + IMAGE.pixels.size())
+        return;
+
+    // Readers can skip buffers, so each one carries the image.
+    cursor->bitmap_offset = sizeof(*cursor);
+    auto* bitmap          = SPA_PTROFF(cursor, cursor->bitmap_offset, spa_meta_bitmap);
+    *bitmap               = {.format = SPA_VIDEO_FORMAT_BGRA, .size = SPA_RECTANGLE(IMAGE.w, IMAGE.h), .stride = (int32_t)IMAGE.stride, .offset = sizeof(*bitmap)};
+    memcpy(SPA_PTROFF(bitmap, bitmap->offset, uint8_t), IMAGE.pixels.data(), IMAGE.pixels.size());
+}
+
+void CPipewireConnection::enqueuePointer(CScreencopyPortal::SSession* pSession) {
+    const auto PSTREAM = streamFromSession(pSession);
+    if (!PSTREAM || !PSTREAM->streamState || PSTREAM->buffers.empty() || !spa_buffer_find_meta(PSTREAM->buffers.front()->pwBuffer->buffer, SPA_META_Cursor))
+        return;
+
+    // The next picture carries the pointer too, so it never waits for a buffer used here.
+    pw_time time = {};
+    if (pw_stream_get_time_n(PSTREAM->stream, &time, sizeof(time)) < 0 || time.avail_buffers < 2) {
+        Debug::log(TRACE, "[pw] no buffer for the pointer alone ({} free, {} queued)", time.avail_buffers, time.queued_buffers);
+        return;
+    }
+
+    auto* pwBuffer = pw_stream_dequeue_buffer(PSTREAM->stream);
+    if (!pwBuffer)
+        return;
+
+    spa_buffer* buffer = pwBuffer->buffer;
+    fillPointer(PSTREAM, buffer);
+
+    if (auto* header = (spa_meta_header*)spa_buffer_find_meta_data(buffer, SPA_META_Header, sizeof(spa_meta_header))) {
+        timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        *header = {.pts = SPA_TIMESPEC_TO_NSEC(&now), .seq = PSTREAM->seq++};
+    }
+    if (auto* damage = (spa_region*)spa_buffer_find_meta_data(buffer, SPA_META_VideoDamage, sizeof(spa_region)))
+        *damage = SPA_REGION(0, 0, 0, 0);
+
+    // An empty chunk tells the reader to keep its last picture.
+    for (uint32_t plane = 0; plane < buffer->n_datas; plane++) {
+        buffer->datas[plane].chunk->size  = 0;
+        buffer->datas[plane].chunk->flags = SPA_CHUNK_FLAG_CORRUPTED;
+    }
+
+    pw_stream_queue_buffer(PSTREAM->stream, pwBuffer);
 }
 
 void CPipewireConnection::dequeue(CScreencopyPortal::SSession* pSession) {

@@ -10,6 +10,7 @@
 #include <gbm.h>
 #include "../shared/Session.hpp"
 #include "../shared/GrantStore.hpp"
+#include "../shared/PointerCapture.hpp"
 #include "../dbusDefines.hpp"
 #include <chrono>
 #include <optional>
@@ -38,6 +39,7 @@ struct pw_context;
 struct pw_core;
 struct pw_stream;
 struct pw_buffer;
+struct spa_buffer;
 
 struct SBuffer {
     bool           isDMABUF = false;
@@ -79,6 +81,7 @@ class CScreencopyPortal {
         std::unique_ptr<SDBusRequest>             request;
         std::unique_ptr<SDBusSession>             session;
         SSelectionData                            selection;
+        std::unique_ptr<CPointerCapture>          pointer; // while sharing with METADATA
         Hyprutils::Memory::CWeakPointer<SSession> self;
 
         void                                      startCopy();
@@ -119,6 +122,7 @@ class CScreencopyPortal {
 
     void                                 startFrameCopy(SSession* pSession);
     void                                 queueNextShareFrame(SSession* pSession);
+    void                                 followPointer(SSession* pSession);
     bool                                 hasToplevelCapabilities();
 
     std::unique_ptr<CPipewireConnection> m_pPipewire;
@@ -163,6 +167,8 @@ class CPipewireConnection {
     void destroyStream(CScreencopyPortal::SSession* pSession);
 
     void enqueue(CScreencopyPortal::SSession* pSession);
+    // Sends the pointer alone, without a new picture.
+    void enqueuePointer(CScreencopyPortal::SSession* pSession);
     void dequeue(CScreencopyPortal::SSession* pSession);
 
     struct SPWStream {
@@ -189,6 +195,7 @@ class CPipewireConnection {
   private:
     std::vector<std::unique_ptr<SPWStream>> m_vStreams;
 
+    void                                    fillPointer(SPWStream* pStream, spa_buffer* buffer);
     bool                                    buildModListFor(SPWStream* stream, uint32_t drmFmt, uint64_t** mods, uint32_t* modCount);
 
     pw_context*                             m_pContext = nullptr;
