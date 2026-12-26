@@ -577,6 +577,18 @@ CPortalManager::eLoopEnd CPortalManager::runEventLoop() {
                 m_sEventLoopInternals.loopSignal.notify_all();
             }
         }
+
+        // A stop can be requested by a callback holding both locks.
+        // The wake fd brings us here even then. Synchronize with each
+        // predicate check before signalling, without nesting the locks.
+        {
+            std::lock_guard lock(m_sEventLoopInternals.loopRequestMutex);
+            m_sEventLoopInternals.loopSignal.notify_all();
+        }
+        {
+            std::lock_guard lock(m_mEventLock);
+            m_sTimersThread.loopSignal.notify_all();
+        }
     });
 
     m_sTimersThread.thread = std::make_unique<std::thread>([this] {
@@ -804,10 +816,6 @@ void CPortalManager::terminate() {
     if (m_bTerminate.exchange(true))
         return;
 
-    m_sEventLoopInternals.shouldProcess = true;
-    m_sEventLoopInternals.loopSignal.notify_all();
-    m_sTimersThread.shouldProcess = true;
-    m_sTimersThread.loopSignal.notify_all();
     wakePollThread();
 }
 
@@ -815,9 +823,5 @@ void CPortalManager::requestReconnect() {
     if (m_bTerminate || m_bReconnect.exchange(true))
         return;
 
-    m_sEventLoopInternals.shouldProcess = true;
-    m_sEventLoopInternals.loopSignal.notify_all();
-    m_sTimersThread.shouldProcess = true;
-    m_sTimersThread.loopSignal.notify_all();
     wakePollThread();
 }
