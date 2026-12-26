@@ -231,9 +231,9 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
     return {SHAREDATA.type == TYPE_INVALID ? 1 : 0, {}};
 }
 
-// Keep dispatching the default queue so the activated state precedes
+// Keep dispatching the default queue so format or activation events precede
 // the sync reply. Neither a full socket nor unrelated events extend the wait.
-static bool waitForActivation(wl_display* display) {
+static bool waitForSync(wl_display* display) {
     using namespace std::chrono;
     const auto DEADLINE = steady_clock::now() + seconds(1);
     bool done = false;
@@ -286,7 +286,7 @@ static bool activatePickedWindow(const SP<CCZwlrForeignToplevelHandleV1>& handle
         return false;
 
     handle->sendActivate(reinterpret_cast<wl_proxy*>(WL.enzuiSeat));
-    if (!waitForActivation(WL.display))
+    if (!waitForSync(WL.display))
         return false;
 
     // Closed windows leave the list during dispatch. Never match by app id.
@@ -374,7 +374,7 @@ bool CScreencopyPortal::startSharing(CScreencopyPortal::SSession* pSession) {
     if (!pSession->sharingData.frameCallback && !pSession->sharingData.windowFrameCallback)
         return false;
 
-    if (wl_display_roundtrip(g_pPortalManager->m_sWaylandConnection.display) < 0)
+    if (!waitForSync(g_pPortalManager->m_sWaylandConnection.display))
         return false;
 
     if (pSession->sharingData.frameInfoDMA.fmt == DRM_FORMAT_INVALID) {
