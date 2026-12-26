@@ -165,6 +165,7 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
         }
     }
 
+    PSESSION->focusUntil = {};
     PSESSION->restoredGrant.reset();
     PSESSION->recorder.reset();
     SSelectionData SHAREDATA;
@@ -194,6 +195,9 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
         // Persisting needs an app id to tie the grant to and a frontend that keeps the token.
         PSESSION->recorder = PSESSION->cursorMode == METADATA ? CPointerCapture::recorderSession(sessionHandle) : nullptr;
         SHAREDATA          = promptForScreencopySelection(PSESSION->persistMode == 2 && !PSESSION->appid.empty(), !!PSESSION->recorder, PSESSION->appid);
+
+        if (SHAREDATA.type == TYPE_WINDOW)
+            PSESSION->focusUntil = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 
         // Declined: the pointer is drawn into the picture, as in any other recording.
         if (PSESSION->recorder && !SHAREDATA.input) {
@@ -225,6 +229,27 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
     return {SHAREDATA.type == TYPE_INVALID ? 1 : 0, {}};
 }
 
+// The public ScreenCast frontend filters unknown Start options, but preserves
+// the request token. The opt-in never identifies a target or outlives Start.
+static bool activatePickedWindow(const SP<CCZwlrForeignToplevelHandleV1>& handle) {
+    const auto& WL = g_pPortalManager->m_sWaylandConnection;
+    if (!WL.enzuiSeat || !handle)
+        return false;
+
+    const auto& WINDOWS = g_pPortalManager->m_sHelpers.toplevel->m_vToplevels;
+    const auto  MATCH   = [&handle](const auto& window) { return window->handle == handle; };
+    if (!std::ranges::any_of(WINDOWS, MATCH))
+        return false;
+
+    handle->sendActivate(reinterpret_cast<wl_proxy*>(WL.enzuiSeat));
+    if (wl_display_roundtrip(WL.display) < 0)
+        return false;
+
+    // Closed windows leave the list during dispatch. Never match by app id.
+    const auto IT = std::ranges::find_if(WINDOWS, MATCH);
+    return IT != WINDOWS.end() && (*IT)->activated;
+}
+
 dbUasv CScreencopyPortal::onStart(sdbus::ObjectPath requestHandle, sdbus::ObjectPath sessionHandle, std::string appID, std::string parentWindow,
                                   std::unordered_map<std::string, sdbus::Variant> opts) {
     Debug::log(LOG, "[screencopy] Start:");
@@ -240,6 +265,10 @@ dbUasv CScreencopyPortal::onStart(sdbus::ObjectPath requestHandle, sdbus::Object
         throw sdbus::Error{sdbus::Error::Name{"org.freedesktop.portal.Error.NotFound"}, "No session found"};
     }
 
+    const auto DEADLINE = std::exchange(PSESSION->focusUntil, {});
+    const auto TOKEN    = std::string_view(requestHandle.c_str());
+    const bool FOCUS    = TOKEN.substr(TOKEN.rfind('/') + 1).starts_with("enzim_focus_once_") && PSESSION->selection.type == TYPE_WINDOW;
+
     // PipeWire can start after the portal.
     if (!m_pPipewire->good())
         m_pPipewire = std::make_unique<CPipewireConnection>();
@@ -253,6 +282,8 @@ dbUasv CScreencopyPortal::onStart(sdbus::ObjectPath requestHandle, sdbus::Object
     }
 
     std::unordered_map<std::string, sdbus::Variant> options;
+    if (FOCUS)
+        options["enzim_focused"] = sdbus::Variant{std::chrono::steady_clock::now() < DEADLINE && activatePickedWindow(PSESSION->selection.windowHandle)};
     addRestoreData(*PSESSION, options);
 
     uint32_t type = 0;

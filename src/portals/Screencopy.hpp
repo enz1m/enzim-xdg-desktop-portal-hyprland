@@ -81,6 +81,7 @@ class CScreencopyPortal {
         std::unique_ptr<SDBusRequest>             request;
         std::unique_ptr<SDBusSession>             session;
         SSelectionData                            selection;
+        std::chrono::steady_clock::time_point     focusUntil{};
         std::unique_ptr<CPointerCapture>          pointer; // while sharing with METADATA
         SP<CCEnzuiRecorderSessionV1>              recorder; // agreed to share presses and scrolls
         Hyprutils::Memory::CWeakPointer<SSession> self;

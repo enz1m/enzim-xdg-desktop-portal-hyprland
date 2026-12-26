@@ -52,3 +52,18 @@ There are two reasons for the above:
 
 See
 [the Hyprland wiki](https://wiki.hyprland.org/Hypr-Ecosystem/xdg-desktop-portal-hyprland/)
+
+### Optional window activation at ScreenCast start
+
+A recorder can prefix the standard Start request's unique `handle_token` with
+`enzim_focus_once_`. The desktop frontend preserves the token in the request
+path and drops unknown Start options. No additional call is needed.
+
+For a window stream, the Start response then includes `enzim_focused` (boolean).
+True means the selected toplevel was active after the compositor round trip.
+A missing or false value gives no focus assurance. A refusal leaves the stream
+running. The offer is consumed on Start, expires five seconds after picking,
+and is never restored from a token. The recorder cannot name another window,
+list windows, or request focus again on the running stream.
+
+Screens, regions, and requests without the prefix use the ordinary response.

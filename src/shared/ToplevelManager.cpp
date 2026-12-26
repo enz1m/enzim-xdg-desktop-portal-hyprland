@@ -15,6 +15,12 @@ SToplevelHandle::SToplevelHandle(SP<CCZwlrForeignToplevelHandleV1> handle_) : ha
 
         Debug::log(TRACE, "[toplevel] toplevel at {} set class to {}", (void*)this, windowClass);
     });
+    handle->setState([this](CCZwlrForeignToplevelHandleV1*, wl_array* states) {
+        activated = false;
+        for (size_t i = 0; i < states->size / sizeof(uint32_t); ++i)
+            if (static_cast<const uint32_t*>(states->data)[i] == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED)
+                activated = true;
+    });
     handle->setClosed([this](CCZwlrForeignToplevelHandleV1* r) {
         Debug::log(TRACE, "[toplevel] toplevel at {} closed", (void*)this);
 

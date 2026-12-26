@@ -11,6 +11,7 @@ class CToplevelManager;
 
 struct SToplevelHandle {
     SToplevelHandle(SP<CCZwlrForeignToplevelHandleV1> handle);
+    bool                              activated = false;
     std::string                       windowClass;
     std::string                       windowTitle;
     SP<CCZwlrForeignToplevelHandleV1> handle = nullptr;
