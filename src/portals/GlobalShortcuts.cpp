@@ -49,9 +49,11 @@ SKeybind* CGlobalShortcutsPortal::registerShortcut(SSession* session, const DBus
     }
 
     auto* PSHORTCUT = getShortcutById(session->appid, id);
-    if (PSHORTCUT)
-        Debug::log(WARN, "[globalshortcuts] shortcut {} already registered for appid {}", id, session->appid);
-    else {
+    if (PSHORTCUT && PSHORTCUT->session != session) {
+        Debug::log(WARN, "[globalshortcuts] shortcut {} of appid {} belongs to another session", id, session->appid);
+        return nullptr;
+    }
+    if (!PSHORTCUT) {
         PSHORTCUT = session->keybinds
                         .emplace_back(std::make_unique<SKeybind>(
                             makeShared<CCHyprlandGlobalShortcutV1>(m_sState.manager->sendRegisterShortcut(id.c_str(), session->appid.c_str(), description.c_str(), ""))))
@@ -77,7 +79,7 @@ dbUasv CGlobalShortcutsPortal::onCreateSession(sdbus::ObjectPath requestHandle, 
 
     // create objects
     PSESSION->session            = createDBusSession(sessionHandle);
-    PSESSION->session->onDestroy = [PSESSION]() { PSESSION->session.release(); };
+    PSESSION->session->onDestroy = [this, PSESSION]() { std::erase_if(m_vSessions, [PSESSION](const auto& s) { return s.get() == PSESSION; }); };
     PSESSION->request            = createDBusRequest(requestHandle);
     PSESSION->request->onDestroy = [PSESSION]() { PSESSION->request.release(); };
 
@@ -91,7 +93,7 @@ dbUasv CGlobalShortcutsPortal::onCreateSession(sdbus::ObjectPath requestHandle, 
                 registerShortcut(PSESSION, s);
             }
 
-            Debug::log(LOG, "[globalshortcuts] registered {} shortcuts", shortcuts.size());
+            Debug::log(LOG, "[globalshortcuts] registered {} shortcuts", PSESSION->keybinds.size());
         }
     }
 
@@ -116,7 +118,9 @@ dbUasv CGlobalShortcutsPortal::onBindShortcuts(sdbus::ObjectPath requestHandle, 
     PSESSION->registered = true;
 
     for (auto& s : shortcuts) {
-        const auto*                                     PSHORTCUT = registerShortcut(PSESSION, s);
+        const auto* PSHORTCUT = registerShortcut(PSESSION, s);
+        if (!PSHORTCUT)
+            continue;
 
         std::unordered_map<std::string, sdbus::Variant> shortcutData;
         shortcutData["description"]         = sdbus::Variant{PSHORTCUT->description};
@@ -124,7 +128,7 @@ dbUasv CGlobalShortcutsPortal::onBindShortcuts(sdbus::ObjectPath requestHandle, 
         shortcutsToReturn.push_back({PSHORTCUT->id, shortcutData});
     }
 
-    Debug::log(LOG, "[globalshortcuts] registered {} shortcuts", shortcuts.size());
+    Debug::log(LOG, "[globalshortcuts] registered {} shortcuts", shortcutsToReturn.size());
 
     std::unordered_map<std::string, sdbus::Variant> data;
     data["shortcuts"] = sdbus::Variant{shortcutsToReturn};
