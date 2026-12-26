@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
+#include <memory>
+#include <poll.h>
 #include <libdrm/drm_fourcc.h>
 #include <pipewire/pipewire.h>
 #include "linux-dmabuf-v1.hpp"
@@ -229,6 +231,48 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
     return {SHAREDATA.type == TYPE_INVALID ? 1 : 0, {}};
 }
 
+// Keep dispatching the default queue so the activated state precedes
+// the sync reply. Neither a full socket nor unrelated events extend the wait.
+static bool waitForActivation(wl_display* display) {
+    using namespace std::chrono;
+    const auto DEADLINE = steady_clock::now() + seconds(1);
+    bool done = false;
+    static constexpr wl_callback_listener LISTENER = {
+        .done = [](void* data, wl_callback*, uint32_t) { *static_cast<bool*>(data) = true; },
+    };
+    const std::unique_ptr<wl_callback, decltype(&wl_callback_destroy)> SYNC(wl_display_sync(display), wl_callback_destroy);
+    if (!SYNC || wl_callback_add_listener(SYNC.get(), &LISTENER, &done) < 0)
+        return false;
+
+    while (steady_clock::now() < DEADLINE) {
+        if (wl_display_dispatch_pending(display) < 0)
+            return false;
+        if (done)
+            return steady_clock::now() < DEADLINE && !wl_display_get_error(display);
+
+        pollfd fd{wl_display_get_fd(display), POLLIN, 0};
+        if (wl_display_flush(display) < 0) {
+            if (errno != EAGAIN)
+                return false;
+            fd.events |= POLLOUT;
+        }
+        if (wl_display_prepare_read(display) != 0)
+            continue;
+        const auto LEFT = ceil<milliseconds>(DEADLINE - steady_clock::now()).count();
+        const int RET = LEFT > 0 ? poll(&fd, 1, static_cast<int>(LEFT)) : 0;
+        if (RET > 0 && (fd.revents & POLLIN) && !(fd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            if (wl_display_read_events(display) < 0)
+                return false;
+        } else {
+            const bool RETRY = RET < 0 && errno == EINTR;
+            wl_display_cancel_read(display);
+            if (!RETRY && (RET <= 0 || (fd.revents & (POLLERR | POLLHUP | POLLNVAL))))
+                return false;
+        }
+    }
+    return false;
+}
+
 // The public ScreenCast frontend filters unknown Start options, but preserves
 // the request token. The opt-in never identifies a target or outlives Start.
 static bool activatePickedWindow(const SP<CCZwlrForeignToplevelHandleV1>& handle) {
@@ -242,7 +286,7 @@ static bool activatePickedWindow(const SP<CCZwlrForeignToplevelHandleV1>& handle
         return false;
 
     handle->sendActivate(reinterpret_cast<wl_proxy*>(WL.enzuiSeat));
-    if (wl_display_roundtrip(WL.display) < 0)
+    if (!waitForActivation(WL.display))
         return false;
 
     // Closed windows leave the list during dispatch. Never match by app id.
