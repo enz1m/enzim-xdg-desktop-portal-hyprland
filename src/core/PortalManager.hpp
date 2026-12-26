@@ -181,7 +181,6 @@ class CPortalManager {
 
     struct {
         std::condition_variable              loopSignal;
-        std::mutex                           loopMutex;
         std::atomic<bool>                    shouldProcess = false;
         std::mutex                           loopRequestMutex;
         std::vector<pollfd>                  pollFds;
@@ -190,7 +189,6 @@ class CPortalManager {
 
     struct {
         std::condition_variable              loopSignal;
-        std::mutex                           loopMutex;
         std::atomic<bool>                     shouldProcess = false;
         std::vector<std::unique_ptr<CTimer>> timers;
         std::unique_ptr<std::thread>         thread;

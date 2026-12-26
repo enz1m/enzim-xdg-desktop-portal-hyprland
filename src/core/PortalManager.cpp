@@ -581,17 +581,19 @@ CPortalManager::eLoopEnd CPortalManager::runEventLoop() {
 
     m_sTimersThread.thread = std::make_unique<std::thread>([this] {
         while (1) {
-            std::unique_lock lk(m_sTimersThread.loopMutex);
+            // addTimer runs under the event lock. Keep that lock from
+            // inspecting deadlines until wait_for atomically releases it.
+            // Otherwise a new frame timer can signal before we sleep and
+            // stall screencopy until the five-second event loop fallback.
+            std::unique_lock lk(m_mEventLock);
 
             // find nearest timer ms
-            m_mEventLock.lock();
             float nearest = 60000; /* reasonable timeout */
             for (auto& t : m_sTimersThread.timers) {
                 float until = t->duration() - t->passedMs();
                 if (until < nearest)
                     nearest = until;
             }
-            m_mEventLock.unlock();
 
             m_sTimersThread.loopSignal.wait_for(lk, std::chrono::milliseconds((int)nearest), [this] { return m_sTimersThread.shouldProcess.load() || stopping(); });
             m_sTimersThread.shouldProcess = false;
@@ -600,7 +602,6 @@ CPortalManager::eLoopEnd CPortalManager::runEventLoop() {
                 break;
 
             // awakened. Check if any timers passed
-            m_mEventLock.lock();
             bool notify = false;
             for (auto& t : m_sTimersThread.timers) {
                 if (t->passed()) {
@@ -609,7 +610,7 @@ CPortalManager::eLoopEnd CPortalManager::runEventLoop() {
                     break;
                 }
             }
-            m_mEventLock.unlock();
+            lk.unlock(); // Never take loopRequestMutex under the event lock.
 
             if (notify) {
                 std::lock_guard<std::mutex> lg(m_sEventLoopInternals.loopRequestMutex);
@@ -620,12 +621,8 @@ CPortalManager::eLoopEnd CPortalManager::runEventLoop() {
     });
 
     while (1) { // dbus events
-        // wait for being awakened
-        std::unique_lock lk(m_sEventLoopInternals.loopMutex);
-        if (m_sEventLoopInternals.shouldProcess == false) // avoid a lock if a thread managed to request something already since we .unlock()ed
-            m_sEventLoopInternals.loopSignal.wait_for(lk, std::chrono::seconds(5), [this] { return m_sEventLoopInternals.shouldProcess == true || stopping(); });
-
-        std::lock_guard<std::mutex> lg(m_sEventLoopInternals.loopRequestMutex);
+        std::unique_lock lk(m_sEventLoopInternals.loopRequestMutex);
+        m_sEventLoopInternals.loopSignal.wait_for(lk, std::chrono::seconds(5), [this] { return m_sEventLoopInternals.shouldProcess || stopping(); });
 
         if (stopping())
             break;
