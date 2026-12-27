@@ -61,6 +61,7 @@ class CScreencopyPortal {
   public:
     CScreencopyPortal(SP<CCZwlrScreencopyManagerV1>);
     void shutdown();
+    void closeWindowSessions(const SP<CCZwlrForeignToplevelHandleV1>& handle);
 
     void   appendToplevelExport(SP<CCHyprlandToplevelExportManagerV1>);
 

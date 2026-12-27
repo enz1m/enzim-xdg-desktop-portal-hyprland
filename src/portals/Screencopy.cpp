@@ -328,6 +328,9 @@ dbUasv CScreencopyPortal::onStart(sdbus::ObjectPath requestHandle, sdbus::Object
     std::unordered_map<std::string, sdbus::Variant> options;
     if (FOCUS)
         options["enzim_focused"] = sdbus::Variant{std::chrono::steady_clock::now() < DEADLINE && activatePickedWindow(PSESSION->selection.windowHandle)};
+    if (PSESSION->selection.type == TYPE_WINDOW && !PSESSION->selection.windowHandle)
+        return {2, {}};
+
     addRestoreData(*PSESSION, options);
 
     uint32_t type = 0;
@@ -375,6 +378,9 @@ bool CScreencopyPortal::startSharing(CScreencopyPortal::SSession* pSession) {
         return false;
 
     if (!waitForSync(g_pPortalManager->m_sWaylandConnection.display, std::chrono::seconds(5)))
+        return false;
+
+    if (pSession->selection.type == TYPE_WINDOW && !pSession->selection.windowHandle)
         return false;
 
     if (pSession->sharingData.frameInfoDMA.fmt == DRM_FORMAT_INVALID) {
@@ -798,6 +804,17 @@ CScreencopyPortal::CScreencopyPortal(SP<CCZwlrScreencopyManagerV1> mgr) {
     m_pPipewire         = std::make_unique<CPipewireConnection>();
 
     Debug::log(LOG, "[screencopy] init successful");
+}
+
+void CScreencopyPortal::closeWindowSessions(const SP<CCZwlrForeignToplevelHandleV1>& handle) {
+    for (auto& session : m_vSessions) {
+        if (!session->session || session->selection.type != TYPE_WINDOW || session->selection.windowHandle != handle)
+            continue;
+
+        // A pending Start can dispatch the close event while waiting for the format.
+        session->selection.windowHandle.reset();
+        closeDBusSession(*session->session, true);
+    }
 }
 
 void CScreencopyPortal::shutdown() {

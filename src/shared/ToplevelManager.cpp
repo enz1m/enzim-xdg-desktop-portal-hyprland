@@ -24,6 +24,9 @@ SToplevelHandle::SToplevelHandle(SP<CCZwlrForeignToplevelHandleV1> handle_) : ha
     handle->setClosed([this](CCZwlrForeignToplevelHandleV1* r) {
         Debug::log(TRACE, "[toplevel] toplevel at {} closed", (void*)this);
 
+        if (g_pPortalManager->m_sPortals.screencopy)
+            g_pPortalManager->m_sPortals.screencopy->closeWindowSessions(handle);
+
         if (g_pPortalManager->m_sHelpers.toplevelMapping)
             g_pPortalManager->m_sHelpers.toplevelMapping->m_muAddresses.erase(this->handle);
         // frees `this`
