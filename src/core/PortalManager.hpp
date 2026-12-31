@@ -166,6 +166,7 @@ class CPortalManager {
 
     eConnect connectWayland();
     void     disconnectWayland();
+    void     announceSiteNames();
     eLoopEnd runEventLoop();
     // Drops the Wayland side and connects again, keeping the D-Bus name.
     void     requestReconnect();
@@ -176,6 +177,7 @@ class CPortalManager {
     std::atomic<bool> m_bTerminate = false;
     std::atomic<bool> m_bReconnect = false;
     bool              m_bCaptureRetried = false;
+    bool              m_bNamesSites     = false;
     int               m_iWakeFd    = -1;
     pid_t m_iPID       = 0;
 

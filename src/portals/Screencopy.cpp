@@ -2,6 +2,7 @@
 #include "../core/PortalManager.hpp"
 #include "../helpers/Log.hpp"
 #include "../helpers/MiscFunctions.hpp"
+#include "../shared/SharingSite.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -182,7 +183,7 @@ dbUasv CScreencopyPortal::onCreateSession(sdbus::ObjectPath requestHandle, sdbus
 dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus::ObjectPath sessionHandle, std::string appID,
                                           std::unordered_map<std::string, sdbus::Variant> options) {
     Debug::log(LOG, "[screencopy] SelectSources:");
-    Debug::log(LOG, "[screencopy]  | {}", requestHandle.c_str());
+    // The handle can name a website, which is not for the log.
     Debug::log(LOG, "[screencopy]  | {}", sessionHandle.c_str());
     Debug::log(LOG, "[screencopy]  | appid: {}", appID);
 
@@ -257,6 +258,9 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
         offer.always = !PSESSION->holder.empty() && mayAlwaysShare(*PSESSION);
         // Persisting needs an app id to tie the grant to and a frontend that keeps the token.
         offer.afterRestart = !offer.always && PSESSION->persistMode == 2 && !PSESSION->appid.empty() && !PSESSION->caller.opensWebLinks;
+        // The sandbox vouches for the browser, whose engine names the site.
+        if (PSESSION->caller.sandbox == "dev.enzim.Browser" && !PSESSION->remote)
+            offer.site = sharingSite(requestHandle);
         SHAREDATA          = promptForScreencopySelection(offer, PSESSION->appid);
 
         if (SHAREDATA.type == TYPE_WINDOW)

@@ -45,10 +45,7 @@ static bool isExecutable(const std::string& path) {
     return !path.empty() && access(path.c_str(), X_OK) == 0 && std::filesystem::is_regular_file(path);
 }
 
-static std::string pickerBinary(const std::string& configured) {
-    if (!configured.empty())
-        return configured;
-
+static std::string desktopPicker() {
     std::error_code ec;
     const auto      SELF = std::filesystem::read_symlink("/proc/self/exe", ec);
     if (!ec) {
@@ -56,8 +53,23 @@ static std::string pickerBinary(const std::string& configured) {
         if (isExecutable(BESIDE))
             return BESIDE;
     }
+    return "";
+}
 
-    return "hyprland-share-picker";
+static std::string configuredPicker() {
+    static auto* const* PCUSTOMPICKER = (Hyprlang::STRING* const)g_pPortalManager->m_sConfig.config->getConfigValuePtr("screencopy:custom_picker_binary")->getDataStaticPtr();
+    return *PCUSTOMPICKER;
+}
+
+static std::string pickerBinary() {
+    if (const auto CONFIGURED = configuredPicker(); !CONFIGURED.empty())
+        return CONFIGURED;
+    const auto OURS = desktopPicker();
+    return OURS.empty() ? "hyprland-share-picker" : OURS;
+}
+
+bool pickerNamesSites() {
+    return configuredPicker().empty() && !desktopPicker().empty();
 }
 
 SSelectionData promptForScreencopySelection(const SPickerOffer& offer, const std::string& appID) {
@@ -67,9 +79,7 @@ SSelectionData promptForScreencopySelection(const SPickerOffer& offer, const std
     const char*         XCURSOR_SIZE                = getenv("XCURSOR_SIZE");
     const char*         HYPRLAND_INSTANCE_SIGNATURE = getenv("HYPRLAND_INSTANCE_SIGNATURE");
 
-    static auto* const*      PCUSTOMPICKER = (Hyprlang::STRING* const)g_pPortalManager->m_sConfig.config->getConfigValuePtr("screencopy:custom_picker_binary")->getDataStaticPtr();
-
-    CProcess                 proc(pickerBinary(std::string{*PCUSTOMPICKER}), {});
+    CProcess                 proc(pickerBinary(), {});
     proc.addEnv("WAYLAND_DISPLAY", WAYLAND_DISPLAY ? WAYLAND_DISPLAY : "");
     proc.addEnv("QT_QPA_PLATFORM", "wayland");
     proc.addEnv("XCURSOR_SIZE", XCURSOR_SIZE ? XCURSOR_SIZE : "24");
@@ -83,6 +93,8 @@ SSelectionData promptForScreencopySelection(const SPickerOffer& offer, const std
         proc.addEnv("XDPH_OFFER_PERSIST", "1");
     if (offer.input)
         proc.addEnv("XDPH_OFFER_INPUT", "1");
+    if (!offer.site.empty())
+        proc.addEnv("XDPH_SITE", offer.site);
     // Use the frontend's app ID only as a picker label.
     proc.addEnv("XDPH_APP_ID", appID);
 

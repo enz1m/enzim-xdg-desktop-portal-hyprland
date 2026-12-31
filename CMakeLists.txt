@@ -100,6 +100,8 @@ if(XDPH_TESTS)
   enable_testing()
   add_executable(grant-store-test tests/GrantStore.cpp src/shared/GrantStore.cpp)
   add_test(NAME grant-store COMMAND grant-store-test)
+  add_executable(sharing-site-test tests/SharingSite.cpp src/shared/SharingSite.cpp)
+  add_test(NAME sharing-site COMMAND sharing-site-test)
 endif()
 
 # protocols

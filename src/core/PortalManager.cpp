@@ -7,6 +7,7 @@
 #include "ext-image-copy-capture-v1.hpp"
 #include "xdg-output-unstable-v1.hpp"
 #include "../shared/Session.hpp"
+#include "../shared/ScreencopyShared.hpp"
 #include "../portals/RemoteDesktop.hpp"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
@@ -444,8 +445,10 @@ CPortalManager::eConnect CPortalManager::connectWayland() {
     } else
         Debug::log(WARN, "Screencopy not started: compositor doesn't support zwlr_screencopy_v1 or pw refused a loop");
 
-    if (const char* busName = getenv("XDPH_BUS_NAME"); m_sPortals.screencopy && busName && *busName)
+    if (const char* busName = getenv("XDPH_BUS_NAME"); m_sPortals.screencopy && busName && *busName) {
         m_sPortals.remoteDesktop = std::make_unique<CRemoteDesktopPortal>();
+        announceSiteNames();
+    }
 
     if (!inShellPath("grim"))
         Debug::log(WARN, "grim not found. Screenshots will not work.");
@@ -463,6 +466,17 @@ CPortalManager::eConnect CPortalManager::connectWayland() {
 
     wl_display_roundtrip(m_sWaylandConnection.display);
     return eConnect::CONNECTED;
+}
+
+void CPortalManager::announceSiteNames() {
+    // Calls would wait behind an open dialog, so a browser looks for this name to learn whether the
+    // portal it is about to ask names websites.
+    if (m_bNamesSites || !pickerNamesSites())
+        return;
+    try {
+        m_pConnection->requestName(sdbus::ServiceName{"dev.enzim.ScreenShare1"});
+        m_bNamesSites = true;
+    } catch (const std::exception& e) { Debug::log(WARN, "[core] Browsers keep their own screen sharing question: {}", e.what()); }
 }
 
 void CPortalManager::disconnectWayland() {

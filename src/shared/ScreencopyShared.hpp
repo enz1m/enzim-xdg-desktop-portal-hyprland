@@ -51,7 +51,11 @@ struct SPickerOffer {
     bool        always       = false;
     bool        afterRestart = false; // for an app that must keep its token
     bool        input        = false;
+    std::string site; // the website a verified browser asks for
 };
+
+// Whether the picker is the one that comes with the desktop, which names the website.
+bool             pickerNamesSites();
 
 SSelectionData   promptForScreencopySelection(const SPickerOffer& offer, const std::string& appID);
 uint32_t         drmFourccFromSHM(wl_shm_format format);
