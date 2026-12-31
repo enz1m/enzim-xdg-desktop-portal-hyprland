@@ -45,7 +45,15 @@ struct SSelectionData {
 
 struct wl_buffer;
 
-SSelectionData   promptForScreencopySelection(bool offerPersist, bool offerInput, const std::string& appID);
+// What the picker offers beside the source.
+struct SPickerOffer {
+    const char* remember     = nullptr; // "signout" or "close", for how long a grant can last
+    bool        always       = false;
+    bool        afterRestart = false; // for an app that must keep its token
+    bool        input        = false;
+};
+
+SSelectionData   promptForScreencopySelection(const SPickerOffer& offer, const std::string& appID);
 uint32_t         drmFourccFromSHM(wl_shm_format format);
 spa_video_format pwFromDrmFourcc(uint32_t format);
 wl_shm_format    wlSHMFromDrmFourcc(uint32_t format);

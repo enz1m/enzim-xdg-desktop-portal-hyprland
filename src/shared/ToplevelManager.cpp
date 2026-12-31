@@ -102,9 +102,12 @@ SP<SToplevelHandle> CToplevelManager::handleFromHandleLower(uint32_t handle) {
     return nullptr;
 }
 
-SP<SToplevelHandle> CToplevelManager::handleFromHandleFull(uint64_t handle) {
+SP<SToplevelHandle> CToplevelManager::handleFromAddress(uint64_t address) {
+    const auto& MAPPING = g_pPortalManager->m_sHelpers.toplevelMapping;
+    if (!MAPPING || !address)
+        return nullptr;
     for (auto& tl : m_vToplevels) {
-        if ((uint64_t)tl->handle->resource() == handle)
+        if (MAPPING->getWindowForToplevel(tl->handle) == address)
             return tl;
     }
 

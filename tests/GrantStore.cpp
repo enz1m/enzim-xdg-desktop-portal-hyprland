@@ -158,6 +158,31 @@ int main() {
         CHECK(stat(path.parent_path().c_str(), &st) == 0 && (st.st_mode & 0777) == 0700);
     });
 
+    test("a holder shares without a token until its session ends or the grant is revoked", [](const fs::path& path) {
+        const auto session = path.string() + "-session";
+        auto window   = SScreencastGrant{.appID = "org.obs.Studio", .kind = SScreencastGrant::KIND_WINDOW, .windowAddress = 7, .windowClass = "a\tb", .holder = "org.obs.Studio"};
+        auto script   = screen("", false);
+        script.holder = "program:4:2";
+        {
+            CGrantStore store{path, session};
+            const auto  token = store.issue(window).token;
+            store.issue(screen("org.obs.Studio", true));
+            store.issue(script);
+            CHECK(store.redeem(token, "org.obs.Studio") && !store.redeem(token, "org.obs.Studio"));
+        }
+        CGrantStore reopened{path, session};
+        CHECK(reopened.remembered("org.obs.Studio", "org.obs.Studio").size() == 2);
+        CHECK(reopened.remembered("", "program:4:2").size() == 1);
+        CHECK(reopened.remembered("", "program:4:3").empty());
+        CHECK(reopened.remembered("", "com.example.Other").empty());
+        reopened.forgetEnded([](const auto&) { return false; });
+        CHECK(reopened.remembered("", "program:4:2").empty());
+        const auto kept = reopened.remembered("", "org.obs.Studio");
+        CHECK(kept.size() == 1 && kept[0].windowClass == "a\tb" && kept[0].windowAddress == 7);
+        fs::remove(session);
+        CHECK(reopened.remembered("", "org.obs.Studio").empty());
+    });
+
     test("a grant file others can read or write is ignored", [](const fs::path& path) {
         CGrantStore store{path};
         const auto  token = store.issue(screen("org.obs.Studio", true)).token;
@@ -165,6 +190,23 @@ int main() {
         CHECK(!store.redeem(token, "org.obs.Studio"));
         CHECK(store.persisted().empty());
         CHECK(!store.issue(screen("org.obs.Studio", true)).persistent);
+    });
+
+    test("a damaged file is replaced, a newer one is left alone and a failed save gives no token", [](const fs::path& path) {
+        const auto        session = path.string() + "-session";
+        CGrantStore       store{path, session};
+        const auto        damage = [](const fs::path& file, const char* text) { std::ofstream(file, std::ios::trunc) << text; };
+        const std::string newer  = "enzim-screencast-grants 2\ngrant\n";
+        store.issue(screen("org.obs.Studio", true));
+        store.issue(screen("org.obs.Studio", false));
+        damage(path, "enzim-scr");
+        CHECK(store.persisted().empty());
+        CHECK(store.issue(screen("org.obs.Studio", true)).persistent && store.persisted().size() == 1);
+        damage(path, newer.c_str());
+        damage(session, newer.c_str());
+        const auto unsaved = store.issue(screen("org.obs.Studio", true));
+        CHECK(!unsaved.persistent && unsaved.token.empty());
+        CHECK(slurp(path) == newer && slurp(session) == newer);
     });
 
     test("a symlinked grant file is ignored", [](const fs::path& path) {

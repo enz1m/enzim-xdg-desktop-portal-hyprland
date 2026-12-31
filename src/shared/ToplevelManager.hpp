@@ -26,7 +26,7 @@ class CToplevelManager {
     void                             deactivate();
     SP<SToplevelHandle>              handleFromClass(const std::string& windowClass);
     SP<SToplevelHandle>              handleFromHandleLower(uint32_t handle);
-    SP<SToplevelHandle>              handleFromHandleFull(uint64_t handle);
+    SP<SToplevelHandle>              handleFromAddress(uint64_t address);
 
     std::vector<SP<SToplevelHandle>> m_vToplevels;
 

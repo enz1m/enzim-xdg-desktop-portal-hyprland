@@ -11,6 +11,7 @@
 #include "../shared/Session.hpp"
 #include "../shared/GrantStore.hpp"
 #include "../shared/PointerCapture.hpp"
+#include "../shared/PortalCaller.hpp"
 #include "../dbusDefines.hpp"
 #include <chrono>
 #include <optional>
@@ -75,6 +76,10 @@ class CScreencopyPortal {
         sdbus::ObjectPath                         requestHandle, sessionHandle;
         uint32_t                                  cursorMode  = HIDDEN;
         uint32_t                                  persistMode = 0;
+        uint32_t                                  types       = MONITOR;
+        SPortalCaller                             caller;
+        std::string                               holder; // of the grants that need no token
+        bool                                      remote = false;
         std::optional<SScreencastGrant>           pendingRestore;
         std::optional<SScreencastGrant>           restoredGrant;
         uint32_t                                  grantDevices = 0;
@@ -135,13 +140,15 @@ class CScreencopyPortal {
     SSession* callerSession(sdbus::ObjectPath& path);
 
     // Redeems a token this backend issued to appID; anything else is ignored.
-    std::optional<SScreencastGrant> redeemRestoreData(const sdbus::Variant& restoreData, const std::string& appID);
+    std::optional<SScreencastGrant> redeemRestoreData(const sdbus::Variant& restoreData, const SSession& session);
 
   private:
     void                                                     addRestoreData(SSession& session, std::unordered_map<std::string, sdbus::Variant>& results);
     bool                                                 grantStillMatches(const SScreencastGrant& grant);
+    static bool                                              mayAlwaysShare(const SSession& session);
+    std::optional<SScreencastGrant>                          rememberedChoice(const SSession& session);
 
-    CGrantStore                                          m_grants{CGrantStore::defaultPath()};
+    CGrantStore                                              m_grants{CGrantStore::defaultPath(), CGrantStore::defaultSessionPath()};
     std::unique_ptr<sdbus::IObject>                          m_pObject;
 
     std::vector<Hyprutils::Memory::CUniquePointer<SSession>> m_vSessions;

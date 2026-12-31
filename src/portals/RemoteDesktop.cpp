@@ -162,6 +162,7 @@ dbUasv CRemoteDesktopPortal::onCreateSession(sdbus::ObjectPath requestHandle, sd
     auto* shared = screencopy->getSession(sessionHandle);
     if (std::get<0>(result) != 0 || !shared || !shared->session)
         return result;
+    shared->remote            = true;
     m_sessions[sessionHandle] = SSession{
         .id = m_nextID++, .appID = appID,
         .assistantHandle = sessionHandle.substr(sessionHandle.rfind('/') + 1).starts_with("enzui_assistant_") ? std::string(sessionHandle) : std::string{},
@@ -190,7 +191,7 @@ dbUasv CRemoteDesktopPortal::onSelectDevices(sdbus::ObjectPath requestHandle, sd
     if (shared && opts.contains("persist_mode"))
         shared->persistMode = opts["persist_mode"].get<uint32_t>();
     if (shared && opts.contains("restore_data"))
-        shared->pendingRestore = g_pPortalManager->m_sPortals.screencopy->redeemRestoreData(opts["restore_data"], shared->appid);
+        shared->pendingRestore = g_pPortalManager->m_sPortals.screencopy->redeemRestoreData(opts["restore_data"], *shared);
     return {0, {}};
 }
 

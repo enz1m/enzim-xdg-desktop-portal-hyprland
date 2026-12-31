@@ -60,30 +60,28 @@ static std::string pickerBinary(const std::string& configured) {
     return "hyprland-share-picker";
 }
 
-SSelectionData promptForScreencopySelection(bool offerPersist, bool offerInput, const std::string& appID) {
+SSelectionData promptForScreencopySelection(const SPickerOffer& offer, const std::string& appID) {
     SSelectionData      data;
 
     const char*         WAYLAND_DISPLAY             = getenv("WAYLAND_DISPLAY");
     const char*         XCURSOR_SIZE                = getenv("XCURSOR_SIZE");
     const char*         HYPRLAND_INSTANCE_SIGNATURE = getenv("HYPRLAND_INSTANCE_SIGNATURE");
 
-    static auto* const* PALLOWTOKENBYDEFAULT =
-        (Hyprlang::INT* const*)g_pPortalManager->m_sConfig.config->getConfigValuePtr("screencopy:allow_token_by_default")->getDataStaticPtr();
     static auto* const*      PCUSTOMPICKER = (Hyprlang::STRING* const)g_pPortalManager->m_sConfig.config->getConfigValuePtr("screencopy:custom_picker_binary")->getDataStaticPtr();
 
-    std::vector<std::string> args;
-    if (**PALLOWTOKENBYDEFAULT)
-        args.emplace_back("--allow-token");
-
-    CProcess proc(pickerBinary(std::string{*PCUSTOMPICKER}), args);
+    CProcess                 proc(pickerBinary(std::string{*PCUSTOMPICKER}), {});
     proc.addEnv("WAYLAND_DISPLAY", WAYLAND_DISPLAY ? WAYLAND_DISPLAY : "");
     proc.addEnv("QT_QPA_PLATFORM", "wayland");
     proc.addEnv("XCURSOR_SIZE", XCURSOR_SIZE ? XCURSOR_SIZE : "24");
     proc.addEnv("HYPRLAND_INSTANCE_SIGNATURE", HYPRLAND_INSTANCE_SIGNATURE ? HYPRLAND_INSTANCE_SIGNATURE : "0");
     proc.addEnv("XDPH_WINDOW_SHARING_LIST", buildWindowList());
-    if (offerPersist)
+    if (offer.remember)
+        proc.addEnv("XDPH_REMEMBER", offer.remember);
+    if (offer.always)
+        proc.addEnv("XDPH_OFFER_ALWAYS", "1");
+    if (offer.afterRestart)
         proc.addEnv("XDPH_OFFER_PERSIST", "1");
-    if (offerInput)
+    if (offer.input)
         proc.addEnv("XDPH_OFFER_INPUT", "1");
     // Use the frontend's app ID only as a picker label.
     proc.addEnv("XDPH_APP_ID", appID);
@@ -114,11 +112,11 @@ SSelectionData promptForScreencopySelection(bool offerPersist, bool offerInput, 
     const auto SEL   = SELECTION.substr(SELECTION.find_first_of('/') + 1);
 
     for (auto& flag : FLAGS) {
-        if (flag == 'r')
+        if (flag == 'r' && offer.remember)
             data.allowToken = true;
-        else if (flag == 'p' && offerPersist)
+        else if (flag == 'p' && (offer.always || offer.afterRestart))
             data.allowToken = data.persist = true;
-        else if (flag == 'i' && offerInput)
+        else if (flag == 'i' && offer.input)
             data.input = true;
         else
             Debug::log(LOG, "[screencopy] unknown flag from share-picker: {}", flag);

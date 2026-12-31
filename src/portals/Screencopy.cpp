@@ -20,13 +20,17 @@ constexpr static int MAX_RETRIES        = 10;
 constexpr static int MAX_DMABUF_RETRIES = 2;
 
 void                 CScreencopyPortal::addRestoreData(SSession& session, std::unordered_map<std::string, sdbus::Variant>& results) {
-    if (!session.selection.allowToken || session.persistMode == 0)
+    // An app that never asks to be remembered cannot use a new token for the grant it holds.
+    if (!session.selection.allowToken || (session.persistMode == 0 && session.restoredGrant))
         return;
 
     const auto&      data = session.selection;
     SScreencastGrant grant{.appID = session.appid, .withCursor = session.cursorMode == EMBEDDED};
-    if (session.restoredGrant)
-        grant.id = session.restoredGrant->id;
+    grant.holder = session.holder;
+    if (session.restoredGrant) {
+        grant.id     = session.restoredGrant->id;
+        grant.holder = session.restoredGrant->holder;
+    }
 
     switch (data.type) {
         case TYPE_GEOMETRY:
@@ -44,27 +48,37 @@ void                 CScreencopyPortal::addRestoreData(SSession& session, std::u
             }
             break;
         case TYPE_WINDOW:
-            grant.kind         = SScreencastGrant::KIND_WINDOW;
-            grant.windowHandle = data.windowHandle ? (uint64_t)data.windowHandle->resource() : 0;
-            grant.windowClass  = data.windowClass;
+            grant.kind        = SScreencastGrant::KIND_WINDOW;
+            grant.windowClass = data.windowClass;
+            if (g_pPortalManager->m_sHelpers.toplevelMapping && data.windowHandle)
+                grant.windowAddress = g_pPortalManager->m_sHelpers.toplevelMapping->getWindowForToplevel(data.windowHandle);
             break;
         default: Debug::log(ERR, "[screencopy] wonk selection in token saving"); break;
     }
-    grant.persistent = data.persist && session.persistMode == 2;
+    grant.persistent = data.persist;
     grant.devices    = session.grantDevices;
 
+    m_grants.forgetEnded(programRuns);
     const auto issued = m_grants.issue(std::move(grant));
+    if (issued.token.empty()) {
+        Debug::log(ERR, "[screencopy] The choice could not be saved");
+        return;
+    }
     Debug::log(LOG, "[screencopy] Issued a {} grant", issued.persistent ? "persistent" : "session");
 
+    if (session.persistMode == 0)
+        return;
     std::unordered_map<std::string, sdbus::Variant> mapData;
     mapData["token"] = sdbus::Variant{issued.token};
     results["restore_data"] = sdbus::Variant{sdbus::Struct<std::string, uint32_t, sdbus::Variant>{"hyprland", 3, sdbus::Variant{mapData}}};
-    results["persist_mode"] = sdbus::Variant{uint32_t{issued.persistent ? 2u : 1u}};
+    results["persist_mode"] = sdbus::Variant{std::min(session.persistMode, issued.persistent ? 2u : 1u)};
 }
 
-std::optional<SScreencastGrant> CScreencopyPortal::redeemRestoreData(const sdbus::Variant& restoreData, const std::string& appID) {
+std::optional<SScreencastGrant> CScreencopyPortal::redeemRestoreData(const sdbus::Variant& restoreData, const SSession& session) {
     // Restore data reaches this backend through the frontend's permission store, which other local
     // processes can write: only a token this backend issued to the same app skips the picker.
+    if (session.caller.opensWebLinks)
+        return std::nullopt;
     try {
         auto suv = restoreData.get<sdbus::Struct<std::string, uint32_t, sdbus::Variant>>();
         if (suv.get<0>() != "hyprland" || suv.get<1>() != 3) {
@@ -75,7 +89,7 @@ std::optional<SScreencastGrant> CScreencopyPortal::redeemRestoreData(const sdbus
         const auto TOKEN = sv.find("token");
         if (TOKEN == sv.end() || !TOKEN->second.containsValueOfType<std::string>())
             return std::nullopt;
-        auto grant = m_grants.redeem(TOKEN->second.get<std::string>(), appID);
+        auto grant = m_grants.redeem(TOKEN->second.get<std::string>(), session.appid, mayAlwaysShare(session));
         Debug::log(LOG, "[screencopy] Restore token {}", grant ? (grant->persistent ? "persistent" : "for this session") : "unknown, ignoring");
         return grant;
     } catch (std::exception& e) {
@@ -90,9 +104,38 @@ bool CScreencopyPortal::grantStillMatches(const SScreencastGrant& grant) {
     const auto* output = g_pPortalManager->getOutputFromName(grant.output);
     if (!output)
         return false;
-    if (!grant.persistent)
-        return grant.outputGlobal == output->id;
+    if (grant.kind == SScreencastGrant::KIND_REGION && output->logicalSizeValid &&
+        ((uint64_t)grant.x + grant.w > (uint64_t)output->logicalWidth || (uint64_t)grant.y + grant.h > (uint64_t)output->logicalHeight))
+        return false;
+    if (grant.outputIdentity.empty() || grant.outputIdentity == "unidentified output")
+        return !grant.persistent && grant.outputGlobal == output->id;
     return CGrantStore::sameMonitor(grant, &output->identity);
+}
+
+bool CScreencopyPortal::mayAlwaysShare(const SSession& session) {
+    // A browser passes its permission on to websites, and the frontend also names unsandboxed apps.
+    return !session.remote && !session.caller.sandbox.empty() && session.caller.sandbox == session.appid && !session.caller.opensWebLinks;
+}
+
+std::optional<SScreencastGrant> CScreencopyPortal::rememberedChoice(const SSession& session) {
+    if (g_pPortalManager->m_sWaylandConnection.locked)
+        return std::nullopt;
+    for (const auto& grant : m_grants.remembered(mayAlwaysShare(session) ? session.appid : "", session.holder)) {
+        const bool     ISWINDOW = grant.kind == SScreencastGrant::KIND_WINDOW;
+        const uint32_t COVERS   = ISWINDOW ? WINDOW : grant.kind == SScreencastGrant::KIND_REGION ? MONITOR | VIRTUAL : MONITOR;
+        if (!(session.types & COVERS))
+            continue;
+        if (ISWINDOW) {
+            // Window addresses follow the list of windows.
+            wl_display_roundtrip(g_pPortalManager->m_sWaylandConnection.display);
+            const auto TOPLEVEL = g_pPortalManager->m_sHelpers.toplevel->handleFromAddress(grant.windowAddress);
+            if (!TOPLEVEL || TOPLEVEL->windowClass != grant.windowClass)
+                continue;
+        }
+        if (grantStillMatches(grant))
+            return grant;
+    }
+    return std::nullopt;
 }
 
 CScreencopyPortal::SSession* CScreencopyPortal::callerSession(sdbus::ObjectPath& sessionHandle) {
@@ -114,6 +157,7 @@ dbUasv CScreencopyPortal::onCreateSession(sdbus::ObjectPath requestHandle, sdbus
 
     const Hyprutils::Memory::CWeakPointer<SSession> PSESSION = m_vSessions.emplace_back(Hyprutils::Memory::makeUnique<SSession>(appID, requestHandle, sessionHandle));
     PSESSION->self                                           = PSESSION;
+    PSESSION->caller                                         = identifyCaller(*g_pPortalManager->getConnection(), sessionHandle, appID);
 
     // create objects
     PSESSION->session            = createDBusSession(sessionHandle);
@@ -158,7 +202,9 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
             Debug::log(LOG, "[screencopy] option cursor_mode to {}", PSESSION->cursorMode);
         } else if (key == "restore_data") {
             if (!restoreData)
-                restoreData = redeemRestoreData(val, PSESSION->appid);
+                restoreData = redeemRestoreData(val, *PSESSION);
+        } else if (key == "types") {
+            PSESSION->types = val.get<uint32_t>();
         } else if (key == "persist_mode") {
             PSESSION->persistMode = val.get<uint32_t>();
             Debug::log(LOG, "[screencopy] option persist_mode to {}", PSESSION->persistMode);
@@ -170,12 +216,23 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
     PSESSION->focusUntil = {};
     PSESSION->restoredGrant.reset();
     PSESSION->recorder.reset();
+    PSESSION->holder.clear();
+    if (restoreData && !grantStillMatches(*restoreData))
+        restoreData.reset();
+    if (!restoreData) {
+        PSESSION->recorder = PSESSION->cursorMode == METADATA ? CPointerCapture::recorderSession(sessionHandle) : nullptr;
+        // Remote control, websites and the recorder's clicks are asked about every time.
+        if (!PSESSION->recorder && !PSESSION->remote && !PSESSION->caller.opensWebLinks)
+            PSESSION->holder = PSESSION->caller.sandbox.empty() ? PSESSION->caller.program : PSESSION->caller.sandbox;
+        if (!PSESSION->holder.empty())
+            restoreData = rememberedChoice(*PSESSION);
+    }
     SSelectionData SHAREDATA;
-    if (restoreData && grantStillMatches(*restoreData)) {
+    if (restoreData) {
         Debug::log(LOG, "[screencopy] restore data valid, not prompting");
 
         const bool WINDOW      = restoreData->kind == SScreencastGrant::KIND_WINDOW;
-        const auto HANDLEMATCH = WINDOW && restoreData->windowHandle != 0 ? g_pPortalManager->m_sHelpers.toplevel->handleFromHandleFull(restoreData->windowHandle) : nullptr;
+        const auto HANDLEMATCH = WINDOW ? g_pPortalManager->m_sHelpers.toplevel->handleFromAddress(restoreData->windowAddress) : nullptr;
 
         SHAREDATA.output       = restoreData->output;
         SHAREDATA.type         = WINDOW ? TYPE_WINDOW : (restoreData->kind == SScreencastGrant::KIND_REGION ? TYPE_GEOMETRY : TYPE_OUTPUT);
@@ -194,9 +251,13 @@ dbUasv CScreencopyPortal::onSelectSources(sdbus::ObjectPath requestHandle, sdbus
     } else {
         Debug::log(LOG, "[screencopy] restore data invalid / missing, prompting");
 
+        SPickerOffer offer{.input = !!PSESSION->recorder};
+        if (!PSESSION->caller.opensWebLinks && (!PSESSION->holder.empty() || PSESSION->persistMode != 0))
+            offer.remember = !PSESSION->holder.empty() && PSESSION->holder == PSESSION->caller.sandbox ? "signout" : "close";
+        offer.always = !PSESSION->holder.empty() && mayAlwaysShare(*PSESSION);
         // Persisting needs an app id to tie the grant to and a frontend that keeps the token.
-        PSESSION->recorder = PSESSION->cursorMode == METADATA ? CPointerCapture::recorderSession(sessionHandle) : nullptr;
-        SHAREDATA          = promptForScreencopySelection(PSESSION->persistMode == 2 && !PSESSION->appid.empty(), !!PSESSION->recorder, PSESSION->appid);
+        offer.afterRestart = !offer.always && PSESSION->persistMode == 2 && !PSESSION->appid.empty() && !PSESSION->caller.opensWebLinks;
+        SHAREDATA          = promptForScreencopySelection(offer, PSESSION->appid);
 
         if (SHAREDATA.type == TYPE_WINDOW)
             PSESSION->focusUntil = std::chrono::steady_clock::now() + std::chrono::seconds(5);
