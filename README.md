@@ -1,3 +1,5 @@
+> This is the enzimOS fork. Questions about it are welcome on the [enzimOS forum](https://forum.enzim.dev).
+
 # xdg-desktop-portal-hyprland
 
 An [XDG Desktop Portal](https://github.com/flatpak/xdg-desktop-portal) backend
